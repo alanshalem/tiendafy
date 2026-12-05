@@ -13,6 +13,12 @@
 # corren las migraciones con la imagen NUEVA y recién ahí se recambian los
 # contenedores. Al revés, la app nueva arranca contra un esquema viejo y falla
 # en producción en el peor momento posible.
+#
+# Desde la migración a Dokploy (T5) el stack corre como compose "raw" en
+# Dokploy, y el recambio se hace por su API: pull local de las imágenes nuevas,
+# compose.update (solo el tag de las imágenes de la app) y compose.deploy. El
+# docker-compose.stack.yml local sigue siendo la fuente de los valores (tag,
+# registro, major de Postgres) y de `compose pull`.
 set -Eeuo pipefail
 
 ENVIRONMENT="${1:-}"
@@ -40,6 +46,27 @@ ENV_FILE=".env.$ENVIRONMENT"
 compose() { docker compose -f docker-compose.stack.yml --env-file "$ENV_FILE" "$@"; }
 APP_ENV="$(sed -n 's/^APP_ENV=//p' "$ENV_FILE" | tail -1)"
 
+# --- Dokploy (desde T5) ---
+# El stack vive en Dokploy como compose "raw". El deploy pasa por la API con una
+# API key (x-api-key) guardada en un archivo 600 de root. Los contenedores se
+# llaman <appName>-<servicio>-1.
+DOKPLOY_URL="${DOKPLOY_URL:-http://127.0.0.1:3000}"
+DOKPLOY_API_KEY_FILE="${DOKPLOY_API_KEY_FILE:-/root/course-secrets/dokploy-api-key}"
+DOKPLOY_COMPOSE_ID="${DOKPLOY_COMPOSE_ID:-1_ZnTgxPKmFZuTuLZDuv9}"
+DOKPLOY_APP_NAME="${DOKPLOY_APP_NAME:-tiendafy-stack-bslykm}"
+
+dokploy_get() { # dokploy_get <procedure> [curl --get args...]
+  local procedure="$1"; shift
+  curl -fsS -H "x-api-key: $(cat "$DOKPLOY_API_KEY_FILE")" --get "$@" "$DOKPLOY_URL/api/$procedure"
+}
+dokploy_post() { # dokploy_post <procedure> <json-payload>
+  local procedure="$1" payload="$2"
+  curl -fsS -H "x-api-key: $(cat "$DOKPLOY_API_KEY_FILE")" -H 'Content-Type: application/json' \
+    -d "$payload" "$DOKPLOY_URL/api/$procedure"
+}
+PG_CONTAINER="${DOKPLOY_APP_NAME}-postgres-1"
+API_CONTAINER="${DOKPLOY_APP_NAME}-api-1"
+
 # El captcha (Cloudflare Turnstile) de los formularios públicos: login,
 # registro, contacto, newsletter, reseñas y "avisame cuando ingrese". Sin las
 # dos claves la API deja pasar todo (para no cortar las ventas) y lo grita en
@@ -61,11 +88,12 @@ backups_writable() {
   mkdir -p "$dir" 2> /dev/null || true
   if [ ! -w "$dir" ] || [ -n "$(find "$dir" -maxdepth 1 ! -user "$(id -u)" -print -quit 2> /dev/null)" ]; then
     # Backups viejos, de cuando pg-backup corría como root: se los devuelve con
-    # un contenedor de ese servicio, que ya monta la carpeta (estar en el grupo
-    # docker alcanza, no hace falta sudo).
+    # un contenedor efímero que monta la carpeta (estar en el grupo docker
+    # alcanza, no hace falta sudo).
     echo "==> $dir tiene archivos de root: pasan a $(id -un)"
-    compose run --rm --no-deps -T --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
-      --entrypoint chown pg-backup -R "$(id -u):$(id -g)" /backups
+    docker run --rm --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+      -v "$(pwd)/$dir:/backups" --entrypoint chown postgres:18-alpine \
+      -R "$(id -u):$(id -g)" /backups
     [ -w "$dir" ] || {
       echo "No pude dejar $dir escribible para $(id -un)." >&2
       return 1
@@ -144,7 +172,7 @@ fi
 # Cambio de major de Postgres: los datos de una major no arrancan con otra.
 # Seguir de largo recrearía el contenedor con la imagen nueva y la base
 # quedaría caída; la migración es un paso aparte, con su copia y su control.
-PG_ID="$(compose ps -q postgres)"
+PG_ID="$(docker ps -q -f "name=^${PG_CONTAINER}$")"
 if [ -n "$PG_ID" ]; then
   RUNNING_MAJOR="$(docker exec "$PG_ID" psql -U tiendafy -d tiendafy -tAc 'SHOW server_version_num' | cut -c1-2)"
   # awk lee toda la lista: un `head -1` puede matar a `compose config` de SIGPIPE.
@@ -157,7 +185,7 @@ if [ -n "$PG_ID" ]; then
 fi
 
 # Lo que corre ahora, para poder volver con un comando si algo sale mal.
-API_ID="$(compose ps -q api)"
+API_ID="$(docker ps -q -f "name=^${API_CONTAINER}$")"
 PREV_TAG=""
 [ -n "$API_ID" ] && PREV_TAG="$(tag_of "$(docker inspect -f '{{.Config.Image}}' "$API_ID")")"
 # Volver de imagen no deshace las migraciones. Si este deploy aplicó alguna que
@@ -176,9 +204,7 @@ migración que aplicó este deploy (las del cifrado de datos del comprador y de
 los tokens de sus sesiones, oct-2026, por ejemplo), la versión vieja NO anda
 sobre la base migrada: antes de volver, restaurá la copia de antes de migrar
 (se pierde lo que se guardó desde entonces). Desde infra/docker:
-  docker compose -f docker-compose.stack.yml --env-file $ENV_FILE stop api storefront admin
-  docker compose -f docker-compose.stack.yml --env-file $ENV_FILE exec -T postgres \\
-    pg_restore -U tiendafy -d tiendafy --clean --if-exists --single-transaction --exit-on-error < $PREDEPLOY_DUMP
+  docker exec -i $PG_CONTAINER pg_restore -U tiendafy -d tiendafy --clean --if-exists --single-transaction --exit-on-error < $PREDEPLOY_DUMP
   cd ../.. && ./infra/deploy.sh $ENVIRONMENT $PREV_TAG
 EOF
   return 0
@@ -206,16 +232,34 @@ if [ -n "$PG_ID" ]; then
 fi
 
 echo "==> migraciones"
-compose run --rm api dotnet Api.dll migrate
+# Migra con la imagen NUEVA antes de recambiar los contenedores (el mismo orden
+# que antes: copia → migración → up). Corre en un contenedor efímero sobre la
+# red del stack, con el entorno y las llaves del contenedor api actual; solo
+# cambia la imagen.
+migrate_env="$(mktemp)"
+trap 'rm -f "$migrate_env"' EXIT
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$API_CONTAINER" > "$migrate_env"
+docker run --rm \
+  --network "$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' "$API_CONTAINER")" \
+  -v tiendafy-prod_dpkeys:/keys --env-file "$migrate_env" \
+  "$(compose config --images | awk '/-api:/ && !found { print; found = 1 }')" dotnet Api.dll migrate
 
-echo "==> levantando"
-compose up -d --remove-orphans
+echo "==> actualizando el compose en Dokploy (tag $NEW_TAG) y desplegando"
+# compose.update con el composeFile actual (cambiando SOLO el tag de las tres
+# imágenes de la app, sin tocar el env) y después compose.deploy.
+current_compose="$(dokploy_get compose.one --data-urlencode "composeId=$DOKPLOY_COMPOSE_ID")"
+new_compose_file="$(printf '%s' "$current_compose" | jq -r '.composeFile' | sed -E 's#(image: .*/tiendafy-(api|storefront|admin)):[^ ]*#\1:'"$NEW_TAG"'#g')"
+update_payload="$(printf '%s' "$current_compose" | jq -c \
+  --arg composeFile "$new_compose_file" \
+  '{composeId: .composeId, name: .name, appName: .appName, sourceType: .sourceType, composeType: .composeType, composeFile: $composeFile, env: .env, command: .command, createEnvFile: true, pullImages: false, isolatedDeployment: false, isolatedDeploymentsVolume: false}')"
+dokploy_post compose.update "$update_payload" > /dev/null
+dokploy_post compose.deploy "{\"composeId\":\"$DOKPLOY_COMPOSE_ID\"}" > /dev/null
 
 # Esperar a que la API responda antes de dar el deploy por bueno: si el
 # contenedor arranca y se cae por config, el compose igual devuelve 0.
 # Se pregunta desde el servidor, por el puerto publicado: la imagen de la API
 # no trae wget ni curl.
-API_ADDR="$(compose port api 5080 2> /dev/null || echo 127.0.0.1:5080)"
+API_ADDR="$(docker port "$API_CONTAINER" 5080 2> /dev/null || echo 127.0.0.1:5080)"
 echo -n "==> esperando la API "
 api_ok=false
 for _ in $(seq 1 30); do
@@ -229,7 +273,7 @@ done
 if [ "$api_ok" != true ]; then
   echo " FALLÓ"
   echo "La API no respondió. Últimas líneas del log:" >&2
-  compose logs --tail 40 api >&2
+  docker logs --tail 40 "$API_CONTAINER" >&2
   rollback_hint
   exit 1
 fi
@@ -238,7 +282,7 @@ echo "OK"
 # La tienda y el panel: alcanza con que contesten algo que no sea un error del
 # servidor (por IP, la tienda no sabe qué comercio es y contesta su 404).
 for svc in storefront:3000 admin:8080; do
-  addr="$(compose port "${svc%%:*}" "${svc##*:}" 2> /dev/null || true)"
+  addr="$(docker port "${DOKPLOY_APP_NAME}-${svc%%:*}-1" "${svc##*:}" 2> /dev/null || true)"
   [ -n "$addr" ] || continue
   code="000"
   for _ in $(seq 1 20); do
@@ -248,7 +292,7 @@ for svc in storefront:3000 admin:8080; do
   done
   if [ "$code" = "000" ] || [ "$code" -ge 500 ]; then
     echo "==> ${svc%%:*} no responde bien (HTTP $code). Log:" >&2
-    compose logs --tail 40 "${svc%%:*}" >&2
+    docker logs --tail 40 "${DOKPLOY_APP_NAME}-${svc%%:*}-1" >&2
     rollback_hint
     exit 1
   fi
@@ -260,11 +304,11 @@ done
 # viejos pasaron por el anterior. Corre en cada deploy, con la API ya sana. Si
 # falla, avisa y sigue: es mantenimiento, no puede tumbar un deploy que anda.
 echo "==> re-saneando los SVG del bucket"
-if ! compose run --rm --no-deps api dotnet Api.dll resanitize-svg; then
+if ! docker exec "$API_CONTAINER" dotnet Api.dll resanitize-svg; then
   echo "AVISO: resanitize-svg falló; el deploy sigue. Corrélo a mano (docs/despliegue.md → SVG)." >&2
 fi
 
-compose ps
+docker ps --filter "name=${DOKPLOY_APP_NAME}" --format 'table {{.Names}}\t{{.Status}}'
 if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$NEW_TAG" ]; then
   echo "Si algo no anda:" >&2
   rollback_hint

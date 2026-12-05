@@ -26,7 +26,6 @@ ENV_FILE=".env.$ENVIRONMENT"
   echo "Falta $ENV_FILE." >&2
   exit 1
 }
-compose() { docker compose -f docker-compose.stack.yml --env-file "$ENV_FILE" "$@"; }
 
 APP_ENV="$(sed -n 's/^APP_ENV=//p' "$ENV_FILE" | tail -1)"
 DIR="backups/$APP_ENV"
@@ -44,7 +43,8 @@ AGE_H=$((($(date +%s) - $(stat -c %Y "$DUMP")) / 3600))
 echo "dump: $DUMP (hace ${AGE_H} h)"
 [ "$AGE_H" -le 36 ] || echo "AVISO: el último dump tiene más de 36 h; ¿anda pg-backup?" >&2
 
-PG_ID="$(compose ps -q postgres)"
+# Desde la migración a Dokploy (T5) el Postgres es el contenedor del stack.
+PG_ID="$(docker ps -q -f "name=^tiendafy-stack-bslykm-postgres-1$")"
 [ -n "$PG_ID" ] || {
   echo "FALLA: Postgres no está corriendo." >&2
   exit 1
