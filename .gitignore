@@ -63,6 +63,9 @@ Thumbs.db
 # Playwright / MCP debug artifacts
 .playwright-mcp/
 
+# Caché local del registro de skills de los agentes (gentle-ai)
+.atl/
+
 # Database backups
 *.sql.gz
 *.dump
