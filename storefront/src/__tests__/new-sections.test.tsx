@@ -138,6 +138,8 @@ describe('ofertas con cronómetro', () => {
   });
 
   it('muestra los productos de su origen y, si la API no respondió, los que están en oferta', () => {
+    // END es relativo a NOW: con el reloj real, pasado END la oferta ya terminó y la sección no se muestra.
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
     const s = section('countdown-offer', { title: 'Promo', endsAt: END, carousel: false });
     const { rerender } = render(ui(s));
     // Sin resolver: los dos con precio tachado.
@@ -150,6 +152,7 @@ describe('ofertas con cronómetro', () => {
   });
 
   it('el botón va solo con un link válido', () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
     const s = (link: string) =>
       section('countdown-offer', { title: 'P', endsAt: END, buttonText: 'Ver todo', link });
     const { rerender } = render(ui(s('/productos')));
