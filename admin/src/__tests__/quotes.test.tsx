@@ -27,9 +27,25 @@ const customer = fixture<{ items: { id: string; name: string }[] }>('/api/v1/cus
 const product = fixture<{ items: { name: string; variants: { id: string }[] }[] }>('/api/v1/products')
   .items[0]!;
 
+/**
+ * Una validez que sigue vigente el día que corre el test. La de la fixture la
+ * puso la semilla al exportarla (ese día + 10, ver SeededStore.cs) y pasado
+ * ese día la pantalla la marca —con razón— como «La validez tiene que ser
+ * posterior a hoy.»: Guardar se apaga y una acción con cambios no sale.
+ */
+function validFromToday(days: number): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + days);
+  return `${d.toISOString().slice(0, 10)}T00:00:00Z`;
+}
+
 async function openQuote(patch: Partial<Quote> = {}) {
   const api = mockApi();
-  api.on('GET', `/api/v1/quotes/${quote.id}`, { ...fixture<object>(`/api/v1/quotes/:id`), ...patch });
+  api.on('GET', `/api/v1/quotes/${quote.id}`, {
+    ...fixture<object>(`/api/v1/quotes/:id`),
+    validUntilUtc: validFromToday(30),
+    ...patch,
+  });
   const user = userEvent.setup({ delay: null, pointerEventsCheck: 0 });
   renderApp('/presupuestos');
   await user.click(await screen.findByText(quote.number));
