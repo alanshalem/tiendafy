@@ -23,20 +23,21 @@ Antes, leé [despliegue.md](./despliegue.md) (backups, volver atrás) y
 
 ## 0. Lo que corre hoy
 
-Verificado en la VPS (solo lectura) el 07-dic-2026. Volvé a mirarlo antes del
-corte: `docker volume ls`, `docker inspect`, el panel de Dokploy.
+Verificado en la VPS el 07-dic-2026, después del corte (sección "El corte de
+producción"). Volvé a mirarlo antes de tocar algo: `docker volume ls`,
+`docker inspect`, el panel de Dokploy.
 
 | Qué | Valor |
 | --- | --- |
-| Compose de producción en Dokploy | **raw**, App Name `tiendafy-stack-bslykm`, composeId `1_ZnTgxPKmFZuTuLZDuv9`, command `compose -p tiendafy-stack-bslykm --env-file .env -f docker-compose.yml up -d --remove-orphans --wait` |
-| Ambiente de Dokploy | `production`, environmentId `NkH9mLs9Wsmt2iL-GGTYS`. Su env (3.599 caracteres) **tiene los secretos**: `environment.update` lo reemplaza entero, por eso todo lo que escribe IMAGE_TAG mergea |
-| Contenedores | `tiendafy-stack-bslykm-{postgres,pg-backup,api,storefront,admin}-1` |
-| Imágenes | `ghcr.io/alanshalem/tiendafy-{api,storefront,admin}:latest`, `pull_policy: never`. Las de api y tienda no traen el label de revisión: no hay un `sha-…` en GHCR que se sepa igual a lo que corre |
+| Compose de producción en Dokploy | **git** desde el 07-dic-2026 (antes, raw), App Name `tiendafy-stack-bslykm`, composeId `1_ZnTgxPKmFZuTuLZDuv9`, URL `https://github.com/alanshalem/tiendafy.git` sin deploy key (como staging), branch `main`, Compose Path `./infra/compose.dokploy.yml`, command `compose -p tiendafy-stack-bslykm --env-file infra/.env -f infra/compose.dokploy.yml up -d --remove-orphans --wait`, Auto Deploy off. Lo raw de antes está en `/root/tiendafy-precorte/` |
+| Ambiente de Dokploy | `production`, environmentId `NkH9mLs9Wsmt2iL-GGTYS`. Su env (3.599 caracteres antes del corte, más `IMAGE_TAG` y `PREDEPLOY_BACKUP`) **tiene los secretos**: `environment.update` lo reemplaza entero, por eso todo lo que escribe IMAGE_TAG mergea. El env del **servicio** de producción es una copia de ese (las mismas 95 líneas, con los secretos) más las líneas del paso 5 del corte: también se mergea, nunca se reemplaza |
+| Contenedores | `tiendafy-stack-bslykm-{postgres,pg-backup,api,storefront,admin}-1`, más los one-shot `pre-deploy-backup` y `migrate` (quedan `Exited (0)`) |
+| Imágenes | `ghcr.io/alanshalem/tiendafy-{api,storefront,admin}:${IMAGE_TAG}` (`sha-<commit>`), `pull_policy: missing`. Las que corrían antes del corte quedan **solo en la VPS** como `:precorte-20261207` (no están en GHCR y no traen el label de revisión: su `/version` dice `dev`); un `docker image prune -a` las borraría |
 | Volumen de la base | **externo** `tiendafy-prod_pgdata18` (montado en `/var/lib/postgresql` de postgres) |
 | Volumen del keyring | **externo** `tiendafy-prod_dpkeys` (`/keys` de la API; 1 llave) |
 | El borde | contenedor `edge-caddy` (red `dokploy-network`; Traefik le pasa el TLS tal cual), con `sites/` montado de `/srv/tiendafy/infra/edge/sites` (solo lectura) |
 | Staging (desde el 07-dic-2026) | compose **git** `jf7koznULinOe6uc0CgBS`, App Name `tiendafy-staging-vxpie0`, ambiente `staging` `ln0fioKE2TeUzGhfRTwq5`, volúmenes `tiendafy-stg_pgdata18` y `tiendafy-stg_dpkeys`, puertos 5081/3901/8091 |
-| Volumen anónimo `f1024ec2…` | es el `/var/lib/postgresql` que la imagen de Postgres declara en **pg-backup**, NO la base. No sirve para nada y no se toca |
+| Volúmenes anónimos `f1024ec2…` y `5d926f96…` | son el `/var/lib/postgresql` que la imagen de Postgres declara en **pg-backup** y en **pre-deploy-backup**, NO la base. No sirven para nada y no se tocan |
 | Backups | `/srv/tiendafy/infra/docker/backups/prod`, de `ubuntu` (1000:1000), 0700; `BACKUP_UID=1000`. Ahí los lee `check-backup.sh` y la copia offsite |
 | Puertos (en `172.17.0.1`) | api `5080`, tienda `3900`, panel `8090` |
 | Volúmenes viejos | `tiendafy-prod_pgdata` (Postgres 16, de antes de pg-upgrade): no se usa ni se toca |
@@ -370,21 +371,28 @@ hoy**, re-etiquetadas: el corte cambia el compose, no el código, y deja un
 
    El compose nuevo usa `pull_policy: missing`: con la imagen local, no baja
    nada.
-3. **Guardar el camino de vuelta**: el compose raw de hoy (solo trae
-   `${VARIABLES}`, ningún secreto; el `.env` de al lado no se copia) y el
-   command actual:
+3. **Guardar el camino de vuelta**, por la API (`dok` es la función del paso
+   7): el compose raw tal cual se pegó en Dokploy, su command, su Auto Deploy
+   y los **dos** env (el del servicio y el del ambiente, que se pisan al
+   escribirlos). No copies `code/docker-compose.yml` del disco: es la versión
+   que Dokploy reescribe con sus labels, y el primer clone de git reemplaza
+   esa carpeta. Los JSON tienen los secretos: 0600 en una carpeta 0700, y
+   nunca se imprimen.
 
    ```bash
-   install -d -m 700 /root/tiendafy-precorte
-   cp /etc/dokploy/compose/tiendafy-stack-bslykm/code/docker-compose.yml /root/tiendafy-precorte/
-   echo 'compose -p tiendafy-stack-bslykm --env-file .env -f docker-compose.yml up -d --remove-orphans --wait' \
-     > /root/tiendafy-precorte/command.txt
+   install -d -m 700 /root/tiendafy-precorte && cd /root/tiendafy-precorte
+   (umask 077
+    dok compose.one composeId=1_ZnTgxPKmFZuTuLZDuv9 > compose-raw.json
+    dok environment.one environmentId=NkH9mLs9Wsmt2iL-GGTYS > environment-prod.json
+    jq -j .composeFile compose-raw.json > docker-compose.yml
+    jq -r .command compose-raw.json > command.txt)
    ```
 4. **Environment del ambiente `production`**: agregá dos líneas, sin borrar
    ni cambiar ninguna otra: `IMAGE_TAG=<el tag del paso 2>` y
    `PREDEPLOY_BACKUP=run`.
-5. **Environment del servicio** `tiendafy-stack-bslykm`: agregá, sin borrar
-   nada:
+5. **Environment del servicio** `tiendafy-stack-bslykm`: agregá las que
+   falten, sin borrar nada ni duplicar una clave (`APP_ENV`, `API_PORT`,
+   `WEB_PORT` y `ADMIN_PORT` ya estaban, con estos valores):
 
    ```bash
    PGDATA_VOLUME=tiendafy-prod_pgdata18
@@ -402,11 +410,18 @@ hoy**, re-etiquetadas: el corte cambia el compose, no el código, y deja un
 
    (Y confirmá que `APP_ENV=prod` ya está.) **Nunca** `ALLOW_EMPTY_DATA` en
    producción.
-6. **General**: fuente git (app de GitHub o
-   `https://github.com/alanshalem/tiendafy.git`), branch `main` (el commit que
+6. **General**: fuente git con la URL plana
+   `https://github.com/alanshalem/tiendafy.git`, sin deploy key ni app de
+   GitHub (como staging: el repo es público; las imágenes las baja la
+   credencial de la sección 1), branch `main` (el commit que
    ya tiene `infra/compose.dokploy.yml`), Compose Path
-   `./infra/compose.dokploy.yml`, **Auto Deploy off**. **Advanced → Command**:
+   `./infra/compose.dokploy.yml`, **Auto Deploy off** (el raw lo tenía on).
+   **Advanced → Command**:
    `compose -p tiendafy-stack-bslykm --env-file infra/.env -f infra/compose.dokploy.yml up -d --remove-orphans --wait`.
+   Por la API es un solo `compose.update` con `sourceType: "git"`,
+   `customGitUrl`, `customGitBranch` y `branch` en `main`,
+   `customGitSSHKeyId: null`, `composePath`, `command`, `autoDeploy: false` y
+   el `env` mergeado del paso 5.
 7. **Antes de desplegar**, revisá los valores clave por clave, por la API
    (como root; imprime solo esas líneas, nunca el env entero, que tiene los
    secretos). El *Preview Compose* del panel no sirve para esto: Dokploy
@@ -437,9 +452,14 @@ hoy**, re-etiquetadas: el corte cambia el compose, no el código, y deja un
    `PREDEPLOY_BACKUP=run`. Los dos volúmenes existen, la carpeta es
    `1000:1000 700` y las tres imágenes del paso 2 están. Si algo difiere o
    falta, no se sigue.
-8. **Deploy** desde el panel. Corre `pre-deploy-backup` (copia y freno de
-   datos vacíos), `migrate` (sin cambios: es la misma imagen) y recrea la API,
-   la tienda y el panel con las mismas imágenes: segundos de corte. Verificá:
+8. **Deploy** desde el panel (o `compose.deploy` por la API). Corre
+   `pre-deploy-backup` (copia y freno de datos vacíos), `migrate` (sin
+   cambios: es la misma imagen) y recrea la API, la tienda y el panel con las
+   mismas imágenes (y pg-backup, que hace su copia al arrancar): segundos de
+   corte. La API no tiene healthcheck, así que `--wait` no la espera: su
+   `/health` puede dar `502` unos 10 s después de que Dokploy diga *done*;
+   reintentá antes de dar el corte por roto. Con las imágenes `precorte`,
+   `/version` dice `"sha":"dev"`. Verificá:
 
    ```bash
    curl -fsS https://api.puenteoriente.com.ar/health
@@ -451,15 +471,33 @@ hoy**, re-etiquetadas: el corte cambia el compose, no el código, y deja un
    docker volume ls | grep tiendafy-stack-bslykm             # vacío: ningún volumen nuevo
    ```
 
+   Y que las filas de cada tabla sean las de antes del paso 1 (contalas
+   antes y después: el corte no toca datos).
+
 9. **Si algo falla**: el compose vuelve a raw (fuente Raw, pegando
    `/root/tiendafy-precorte/docker-compose.yml`) con el command de
-   `command.txt`, y se despliega desde el panel; corre lo de antes, sobre los
+   `command.txt`, Auto Deploy como estaba, y los dos env de los JSON del paso
+   3 (por la API, `compose.update` con `sourceType: "raw"` y los campos de
+   `compose-raw.json`, y `environment.update` con el `env` de
+   `environment-prod.json`); se despliega y corre lo de antes, sobre los
    mismos volúmenes. Si
    la base quedó mal, se restaura el dump del paso 1
    ([despliegue.md](./despliegue.md) → "Restaurar un backup").
 10. Recién con todo verde, las variables y secretos de producción de la
-    sección "Variables y secretos de GitHub". Desde ahí, el primer tag `v*`
-    despliega solo, y si falla vuelve al tag del paso 2.
+    sección "Variables y secretos de GitHub" (la key es una nueva,
+    `tiendafy-production-deploy`, sin rate limit: sección "Las API keys de
+    Dokploy (sin rate limit)"). Desde ahí, el primer tag `v*`
+    despliega solo, y si falla vuelve al tag anterior.
+11. Para que producción corra lo mismo que staging sin esperar un tag, el
+    último `main` verde se puede desplegar a mano con el mismo merge que hace
+    `deploy.yml`: `IMAGE_TAG=sha-<commit>` y `PREDEPLOY_BACKUP=run` en el env
+    del ambiente (sin tocar las otras líneas) y `compose.deploy`. `/version`
+    tiene que decir ese commit. Si falla, el mismo merge con el tag del paso
+    2 y `PREDEPLOY_BACKUP=skip`, y otro `compose.deploy`, lo vuelve atrás.
+
+El corte se hizo así el 07-dic-2026: primero con `precorte-20261207` y
+después con `sha-43e23f76ca5d13a0ac0ae6f0912bb32028577666` (sin migraciones
+nuevas: 131 antes y después); no hizo falta volver atrás.
 
 ## 10. Publicar en producción
 
