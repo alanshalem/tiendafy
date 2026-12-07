@@ -7,8 +7,9 @@
 #
 # Until the go-live (the two Dokploy composes and the GitHub variables/secrets are not set up yet) the deploy job SKIPS
 # with a notice instead of failing red: see the "Deploy on Dokploy" plan step. Every action is pinned by SHA; the deploy
-# job uses none (only the runner's gh, docker, curl, jq and bash). The repo is public, so the GHCR images are public
-# and Dokploy pulls them with no token: the image check reads them anonymously.
+# job uses none (only the runner's gh, docker, curl, jq and bash). The repo is public but its GHCR packages are
+# private: the image check reads them with the workflow token (packages: read), and Dokploy pulls them with its own
+# read:packages registry credential (docs/go-live-build-once.md → "La credencial de GHCR en Dokploy").
 name: Deploy
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' && format('Deploy {0} to {1}', inputs.ref, inputs.environment) ||
@@ -48,11 +49,12 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Read through the API: a tag's commit, the CI runs of that commit, and the compose file that names the images. No
-    # checkout keeps a token in .git/config.
+    # Read through the API: a tag's commit, the CI runs of that commit, the compose file that names the images, and the
+    # private GHCR images themselves. No checkout keeps a token in .git/config.
     permissions:
       contents: read
       actions: read
+      packages: read
     outputs:
       environment: ${{ steps.plan.outputs.environment }}
       version: ${{ steps.plan.outputs.version }}
@@ -169,7 +171,7 @@ jobs:
             any=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&event=push&per_page=1" \
               --jq '.total_count')
             if [ "$EVENT" = workflow_dispatch ] && [ "$environment" = production ] && [ "$any" = 0 ]; then
-              echo "::notice::No CI run of $sha is left (GitHub deleted it after the retention period): the green-run check is waived for this rollback of $version, and the next step requires its images to pull anonymously"
+              echo "::notice::No CI run of $sha is left (GitHub deleted it after the retention period): the green-run check is waived for this rollback of $version, and the next step requires its images to exist in GHCR"
             else
               echo "::error::$version points at commit $sha, which has no green CI run on main: CI did not publish it (for" >&2
               echo "::error::example a [skip ci] commit) or its run failed. Tag the latest commit with a green CI run instead" >&2
@@ -188,9 +190,9 @@ jobs:
           } >>"$GITHUB_OUTPUT"
           echo "Deploy $version ($sha) to $environment"
 
-      # The images the commit's own infra/compose.dokploy.yml runs (api, storefront and admin), each checked anonymously,
-      # the way Dokploy pulls them (the repo is public, so the packages are public and pull with no token): a missing
-      # image or a private package fails here, before Dokploy is touched, instead of halfway through a deploy.
+      # The images the commit's own infra/compose.dokploy.yml runs (api, storefront and admin), each checked with the
+      # workflow token (the packages are private; Dokploy pulls them with its own read:packages registry credential): a
+      # missing image fails here, before Dokploy is touched, instead of halfway through a deploy.
       - name: The images exist in GHCR
         id: images
         if: steps.plan.outputs.deploy == 'true'
@@ -208,6 +210,9 @@ jobs:
             exit 1
           fi
           echo "services=$services" >>"$GITHUB_OUTPUT"
+          # The token reaches docker on stdin, never on a command line; the login is gone when the step ends.
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+          trap 'docker logout ghcr.io >/dev/null 2>&1' EXIT
           for service in $services; do
             image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tiendafy-$service:sha-$SHA"
             if output=$(docker manifest inspect "$image" 2>&1 >/dev/null); then
@@ -219,9 +224,10 @@ jobs:
               echo "::error::sha=\$(gh run list --workflow CI --branch main --status success --limit 1 --json headSha -q '.[0].headSha')"
               exit 1
             else
-              echo "::error::$image cannot be read anonymously: $output"
-              echo "::error::Dokploy pulls without credentials: make the tiendafy-$service package public"
-              echo "::error::(docs/go-live-build-once.md → \"Paquetes públicos en GHCR\")."
+              echo "::error::$image cannot be read with the workflow token: $output"
+              echo "::error::The tiendafy-$service package must give this repository read access (package settings,"
+              echo "::error::Manage Actions access); Dokploy reads it with its own credential:"
+              echo "::error::docs/go-live-build-once.md → \"La credencial de GHCR en Dokploy\"."
               exit 1
             fi
           done

@@ -18,64 +18,28 @@
 #
 # Destruye lo que haya en staging, así que antes de tocar nada se NIEGA si el
 # target:
-#   - es, o contiene el nombre de, la app de producción (fijo en el script:
-#     ninguna variable lo puede cambiar);
+#   - es, o contiene el nombre de, la app de producción (fijo en
+#     infra/staging-guard.sh: ninguna variable lo puede cambiar);
 #   - no lleva "staging" o "stg" en el nombre;
 #   - no tiene la etiqueta de Dokploy dokploy.environment=staging;
 #   - monta un volumen de datos de producción (tiendafy-prod_*).
+# (Los frenos son los de infra/staging-guard.sh, los mismos de
+# staging-admin-password.sh.)
 #
 # Orden: dump de producción → restaurar en staging → migrar con la imagen de
 # staging (el dump puede ser de una versión anterior) → anonimizar → verificar
 # que no quede nada real (infra/sql/anonymize-leftovers.sql) → levantar.
 set -euo pipefail
 
-LIVE_PROD_APP_NAME=tiendafy-stack-bslykm
-PROD_APP_NAME="${PROD_APP_NAME:-$LIVE_PROD_APP_NAME}"
-STAGING_APP_NAME="${STAGING_APP_NAME:-}"
 PG_USER="${PG_USER:-tiendafy}"
 PG_DB="${PG_DB:-tiendafy}"
-SQL_DIR="$(cd "$(dirname "$0")" && pwd)/sql"
-
-stop() {
-  echo "PARÁ: $1 No sigo." >&2
-  exit 1
-}
-
-[ -n "$STAGING_APP_NAME" ] || {
-  echo "Falta STAGING_APP_NAME (el App Name de la app de staging en Dokploy)." >&2
-  echo "  STAGING_APP_NAME=<appName> ./infra/refresh-staging.sh" >&2
-  exit 1
-}
+INFRA_DIR="$(cd "$(dirname "$0")" && pwd)"
+SQL_DIR="$INFRA_DIR/sql"
 
 # --- Frenos DUROS, antes de tocar nada -------------------------------------
-for prod in "$LIVE_PROD_APP_NAME" "$PROD_APP_NAME"; do
-  case "$STAGING_APP_NAME" in
-    *"$prod"*) stop "STAGING_APP_NAME ($STAGING_APP_NAME) es o contiene la app de producción ($prod)." ;;
-  esac
-done
-case "$STAGING_APP_NAME" in
-  *staging* | *stg*) ;;
-  *) stop "STAGING_APP_NAME ($STAGING_APP_NAME) no lleva un marcador de staging (staging o stg)." ;;
-esac
-
-PROD_PG="${PROD_APP_NAME}-postgres-1"
-STAGING_PG="${STAGING_APP_NAME}-postgres-1"
-
-for c in "$PROD_PG" "$STAGING_PG"; do
-  docker inspect "$c" > /dev/null 2>&1 || {
-    echo "No encuentro el contenedor $c (¿está corriendo el stack?)." >&2
-    exit 1
-  }
-done
-[ "$(docker inspect -f '{{.Id}}' "$PROD_PG")" != "$(docker inspect -f '{{.Id}}' "$STAGING_PG")" ] ||
-  stop "STAGING_APP_NAME apunta al MISMO contenedor que producción."
-# El marcador lo pone Dokploy en cada contenedor del ambiente.
-label="$(docker inspect -f '{{index .Config.Labels "dokploy.environment"}}' "$STAGING_PG")"
-[ "$label" = staging ] || stop "$STAGING_PG tiene dokploy.environment=\"$label\", no \"staging\"."
-mounts="$(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' "$STAGING_PG")"
-case " $mounts" in
-  *" tiendafy-prod_"*) stop "$STAGING_PG monta un volumen de producción ($mounts)." ;;
-esac
+# shellcheck source=infra/staging-guard.sh
+. "$INFRA_DIR/staging-guard.sh"
+staging_guard 'STAGING_APP_NAME=<appName> ./infra/refresh-staging.sh'
 
 # --- El dump, sin dejarlo legible por nadie más ni fuera de la carpeta -------
 # El dump de producción equivale a todos los secretos: va a una carpeta 0700

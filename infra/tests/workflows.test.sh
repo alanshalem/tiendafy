@@ -80,6 +80,23 @@ has "$deploy" 'el rollback recibe el tag, el branch y si el deploy empezó' '   
           DEPLOY_STARTED: ${{ env.DEPLOY_STARTED }}'
 has "$deploy" 'el resumen del deploy va al step summary' '>>"$GITHUB_STEP_SUMMARY"'
 
+# --- deploy.yml: las imágenes son privadas ------------------------------------
+# Los paquetes de GHCR son privados (y quedan así): el plan las lee con el token
+# del workflow, nunca anónimas, y nunca pide hacerlas públicas.
+plan="$(job_block "$deploy" plan)"
+if printf '%s\n' "$plan" | grep -qE '^[[:space:]]+packages:[[:space:]]*read[[:space:]]*$'; then
+  ok 'el plan lee GHCR (packages: read)'
+else
+  fail 'el job plan no tiene packages: read (las imágenes son privadas)'
+fi
+has "$deploy" 'el plan se loguea en GHCR con el token por stdin' \
+  'printf '"'%s'"' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null'
+has "$deploy" 'y se desloguea al terminar el paso' "trap 'docker logout ghcr.io >/dev/null 2>&1' EXIT"
+lacks "$deploy" 'deploy.yml no pide hacer público un paquete' 'package public'
+lacks "$deploy" 'deploy.yml no lee las imágenes anónimas' 'cannot be read anonymously'
+lacks "$runbook" 'el runbook no pide hacer públicos los paquetes' 'Change visibility'
+has "$runbook" 'el runbook explica la credencial de GHCR de Dokploy' '## 1. La credencial de GHCR en Dokploy'
+
 # --- deploy.yml: permisos y ninguna action de terceros ------------------------
 lacks "$deploy" 'deploy.yml no usa actions (solo gh/docker/curl/jq)' 'uses: '
 has "$deploy" 'el job deploy no tiene permisos de GitHub' '    permissions: {}'
@@ -200,6 +217,13 @@ has "$runbook" 'el runbook dice el comando de rollback a mano sin la copia previ
 # --- despliegue.md no describe el refresh de antes ----------------------------------
 lacks "$despliegue" 'refresh-staging ya no toma el último backup' 'toma el último backup de prod'
 has "$despliegue" 'refresh-staging pide STAGING_APP_NAME' 'STAGING_APP_NAME=<appName de staging> ./infra/refresh-staging.sh'
+# El mail de "Olvidé mi contraseña" sin Resend solo anota destinatario y asunto:
+# el link no está en el log. Se entra con staging-admin-password.sh.
+lacks "$despliegue" 'despliegue.md no promete el link de reset en el log' 'el link con el token queda en'
+has "$despliegue" 'despliegue.md dice cómo elegir una contraseña en staging' './infra/staging-admin-password.sh'
+has "$runbook" 'el runbook dice cómo elegir una contraseña en staging' './infra/staging-admin-password.sh <email del panel>'
+# El refresh corre desde una copia, no desde el checkout de producción.
+lacks "$runbook" 'el refresh no corre desde el checkout de producción' 'desde el checkout de `/srv/tiendafy` actualizado'
 
 [ "$failures" -eq 0 ] && echo "todo bien" || echo "$failures caso(s) fallaron"
 exit "$failures"

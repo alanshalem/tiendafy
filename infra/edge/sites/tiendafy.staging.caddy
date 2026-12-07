@@ -1,0 +1,54 @@
+# ============================================================
+# Tiendafy STAGING (stg.<dominio>): la copia anonimizada de producción.
+# Ver docs/go-live-build-once.md → "El borde de staging (basic auth y noindex)".
+#
+# Los mismos bloques que tiendafy.caddy, con los puertos de staging (los del
+# Environment del compose de staging: API_PORT=5081, WEB_PORT=3901,
+# ADMIN_PORT=8091), basic auth y noindex. Va en su propio archivo para que
+# agregarlo o sacarlo no toque las líneas de producción. El nombre ordena
+# DESPUÉS de tiendafy.caddy a propósito: el snippet tiendafy_tls se define ahí
+# y un snippet se importa recién después de definido.
+#
+# El usuario y el hash del basic auth NO están en el repo: van en
+# tiendafy.staging.users, al lado de este archivo (fuera de git, ver el
+# .gitignore de esta carpeta), una línea `<usuario> <hash-bcrypt>`. Si falta,
+# Caddy no carga la config (el reload falla y sigue la anterior): staging nunca
+# queda abierto sin contraseña.
+# ============================================================
+
+# Basic auth para todo menos el preflight de CORS: el navegador manda el
+# OPTIONS sin credenciales (siempre), y un 401 ahí rompe cada llamada del panel
+# y de la tienda a api.stg. El OPTIONS no devuelve datos.
+(tiendafy_staging_guard) {
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		defer
+	}
+	@tiendafy_staging_auth not method OPTIONS
+	basic_auth @tiendafy_staging_auth {
+		import tiendafy.staging.users
+	}
+}
+
+api.stg.{$TIENDAFY_DOMAIN} {
+	import security_headers
+	import tiendafy_tls
+	import tiendafy_staging_guard
+	reverse_proxy 172.17.0.1:5081
+}
+
+admin.stg.{$TIENDAFY_DOMAIN} {
+	import security_headers
+	import tiendafy_tls
+	import tiendafy_staging_guard
+	reverse_proxy 172.17.0.1:8091
+}
+
+# La tienda principal (stg.<dominio>) y cada tienda por subdominio.
+stg.{$TIENDAFY_DOMAIN}, *.stg.{$TIENDAFY_DOMAIN} {
+	import security_headers
+	import block_internal
+	import tiendafy_tls
+	import tiendafy_staging_guard
+	reverse_proxy 172.17.0.1:3901
+}

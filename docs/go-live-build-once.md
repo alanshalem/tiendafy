@@ -14,8 +14,10 @@ Dokploy) al modelo **build-once** de los repos personales:
   `.github/workflows/deploy.yml`: nada se recompila en la VPS. Si el health
   check falla, el workflow vuelve solo a la imagen y al branch anteriores.
 
-El repo es público, así que los paquetes de GHCR son públicos y Dokploy los
-baja sin token. Nada de esto se hace sin el OK del dueño: toca producción.
+El repo es público, pero los paquetes de GHCR son **privados** y quedan así:
+Dokploy los baja con una credencial de solo lectura (sección "La credencial
+de GHCR en Dokploy") y el plan de `deploy.yml` los verifica con el token del
+workflow. Nada de esto se hace sin el OK del dueño: toca producción.
 Antes, leé [despliegue.md](./despliegue.md) (backups, volver atrás) y
 [publicar-en-la-vps.md](./publicar-en-la-vps.md) (el servidor).
 
@@ -32,20 +34,33 @@ corte: `docker volume ls`, `docker inspect`, el panel de Dokploy.
 | Imágenes | `ghcr.io/alanshalem/tiendafy-{api,storefront,admin}:latest`, `pull_policy: never`. Las de api y tienda no traen el label de revisión: no hay un `sha-…` en GHCR que se sepa igual a lo que corre |
 | Volumen de la base | **externo** `tiendafy-prod_pgdata18` (montado en `/var/lib/postgresql` de postgres) |
 | Volumen del keyring | **externo** `tiendafy-prod_dpkeys` (`/keys` de la API; 1 llave) |
+| El borde | contenedor `edge-caddy` (red `dokploy-network`; Traefik le pasa el TLS tal cual), con `sites/` montado de `/srv/tiendafy/infra/edge/sites` (solo lectura) |
+| Staging (desde el 07-dic-2026) | compose **git** `jf7koznULinOe6uc0CgBS`, App Name `tiendafy-staging-vxpie0`, ambiente `staging` `ln0fioKE2TeUzGhfRTwq5`, volúmenes `tiendafy-stg_pgdata18` y `tiendafy-stg_dpkeys`, puertos 5081/3901/8091 |
 | Volumen anónimo `f1024ec2…` | es el `/var/lib/postgresql` que la imagen de Postgres declara en **pg-backup**, NO la base. No sirve para nada y no se toca |
 | Backups | `/srv/tiendafy/infra/docker/backups/prod`, de `ubuntu` (1000:1000), 0700; `BACKUP_UID=1000`. Ahí los lee `check-backup.sh` y la copia offsite |
 | Puertos (en `172.17.0.1`) | api `5080`, tienda `3900`, panel `8090` |
 | Volúmenes viejos | `tiendafy-prod_pgdata` (Postgres 16, de antes de pg-upgrade): no se usa ni se toca |
 
-## 1. Paquetes públicos en GHCR
+## 1. La credencial de GHCR en Dokploy
 
-1. GitHub → el repo → **Packages**: `tiendafy-api`, `tiendafy-storefront` y
-   `tiendafy-admin` (aparecen con el primer push a `main` que publique).
-2. Cada uno: **Package settings** → **Danger Zone** → *Change visibility* →
-   **Public**.
-3. Verificá sin loguearte en Docker: `docker pull ghcr.io/alanshalem/tiendafy-api:sha-<commit de main>`.
-   *manifest unknown* = CI todavía no publicó ese commit; *denied* = el
-   paquete sigue privado.
+Los paquetes `tiendafy-api`, `tiendafy-storefront` y `tiendafy-admin` son
+privados (un `docker pull` anónimo da `401`) y **no se hacen públicos**. La VPS
+del cliente ya tiene la credencial: el registry `ghcr` de Dokploy
+(`HImOg1J_83n28HgNg35ZU`), armado con el PAT classic de solo `read:packages`
+de `/root/course-secrets/ghcr-pull-token`. El login queda en `/root/.docker`
+**adentro del contenedor de Dokploy** (es un volumen), y de ahí lo usa cada
+deploy; el host no tiene login, así que un `docker pull` desde el host falla.
+Se verifica (y se baja la imagen) a través de Dokploy, que usa el mismo daemon:
+
+```bash
+docker exec "$(docker ps -qf name=^dokploy\\.)" docker pull ghcr.io/alanshalem/tiendafy-api:sha-<commit de main>
+```
+
+*manifest unknown* = CI todavía no publicó ese commit; *unauthorized* = falta
+la credencial (Settings → Registry → Add en Dokploy, o `registry.create` por la
+API). El plan de `deploy.yml` las verifica con el token del workflow
+(`packages: read`): los paquetes los publica CI de este mismo repo, así que ya
+le dan acceso.
 
 Ninguna imagen lleva secretos: los `Dockerfile.dockerignore` excluyen `.env*`,
 `.pem`/`.key` y `appsettings.*.json`, y la config entra al arrancar el
@@ -59,7 +74,11 @@ Una key por ambiente (`DOKPLOY_API_KEY_STAGING`, `DOKPLOY_API_KEY_PRODUCTION`).
 24 h**, y un deploy hace más que eso: falla con `429`. Cada key de deploy va
 con el rate limit apagado:
 
-- Creándola por la API: mandá `rateLimitEnabled: false`.
+- Creándola por la API: `user.createApiKey` con
+  `{name, metadata: {organizationId}, rateLimitEnabled: false}` (el
+  `organizationId` sale de la columna `metadata` de otra key de la tabla
+  `apikey`). La respuesta trae la key: guardala directo en el archivo de
+  secretos, sin imprimirla.
 - Si ya existe (o la creaste desde el panel), apagalo en la base de Dokploy:
 
   ```bash
@@ -74,7 +93,9 @@ log ni a un commit.
 ## 3. El compose de staging en Dokploy
 
 Staging es un **segundo** compose, en el mismo proyecto (`tiendafy`), en un
-ambiente `staging` de Dokploy.
+ambiente `staging` de Dokploy. El ambiente se crea primero (el panel: el
+proyecto → *Environments*; por la API, `environment.create` con `projectId` y
+`name: staging`).
 
 1. Los volúmenes y la carpeta de backups de staging (externos: el compose
    nunca crea uno, y sin ellos `up` frena):
@@ -88,8 +109,10 @@ ambiente `staging` de Dokploy.
 2. **Create Service** → **Compose** (tipo Docker Compose, no Stack). Anotá el
    **App Name** (ej. `tiendafy-staging-xxxx`): lleva `staging` en el nombre,
    y `refresh-staging.sh` lo exige.
-3. **General → Provider**: el repo es público, así que sirve la app de GitHub
-   o una URL git plana (`https://github.com/alanshalem/tiendafy.git`). Branch
+3. **General → Provider**: el repo es público, así que lo más simple es una
+   URL git plana por https (`https://github.com/alanshalem/tiendafy.git`,
+   fuente **Git**), sin deploy key ni app de GitHub (la app de la VPS no tiene
+   acceso a todos los repos). Es lo que usa staging. Branch
    `main`. Compose Path `./infra/compose.dokploy.yml`. Guardá y recargá:
    confirmá que el path quedó (si no, el deploy termina en
    `Compose file not found`). El workflow manda el branch en `branch` y en
@@ -112,11 +135,14 @@ ambiente `staging` de Dokploy.
    APP_ENV=staging
    STACK_DOMAIN=stg.puenteoriente.com.ar
    PRIMARY_STORE_SUBDOMAIN=puenteoriente
+   BRAND_NAME=Puente Oriente (staging)
    POSTGRES_PASSWORD=<nueva: openssl rand -base64 32>
+   REVALIDATE_SECRET=<nueva: openssl rand -hex 32>
    PGDATA_VOLUME=tiendafy-stg_pgdata18
    DPKEYS_VOLUME=tiendafy-stg_dpkeys
    BACKUP_DIR=/srv/tiendafy/infra/docker/backups/staging
    BACKUP_REPLICAS=0
+   OFFSITE_REPLICAS=0
    BACKUP_UID=1000
    BACKUP_GID=1000
    BIND_IP=172.17.0.1
@@ -129,6 +155,11 @@ ambiente `staging` de Dokploy.
    MEDIA_SECRET_KEY=<…>
    MEDIA_BUCKET=tiendafy-stg-media
    MEDIA_PRIVATE_BUCKET=tiendafy-stg-private
+   MEDIA_REGION=auto
+   MEDIA_BUCKET_IN_PUBLIC_URL=false
+   MEDIA_ENSURE_BUCKET=false
+   AUTH_REQUIRE_2FA_ADMINS=false   # como producción hoy
+   AI_DISABLED=true
    # Integraciones: vacías (apagadas) o de prueba. Ver "Integraciones en staging".
    # Solo para el primer deploy: la base y el keyring están vacíos.
    ALLOW_EMPTY_DATA=true
@@ -137,7 +168,17 @@ ambiente `staging` de Dokploy.
    ```
 
    Las dos últimas líneas van **exactamente así**: Dokploy las reemplaza por
-   las variables del ambiente. Los puertos `5081`/`3901`/`8091` no chocan con
+   las variables del ambiente.
+
+   **Mientras no existan los buckets `-stg` y su token de R2**, las cuatro
+   `MEDIA_*` requeridas llevan valores de relleno que no apuntan a ningún
+   storage: `MEDIA_ENDPOINT=https://media-sin-configurar.invalid` y
+   `MEDIA_ACCESS_KEY`/`MEDIA_SECRET_KEY=sin-configurar-staging` (el compose
+   exige las cuatro y la API en Production rechaza `localhost` y `minioadmin`).
+   La app arranca, las subidas de fotos fallan y nada toca los buckets de
+   producción. **Nunca** el endpoint con el token de producción.
+
+   Los puertos `5081`/`3901`/`8091` no chocan con
    producción ni con cking/ckinsight; si alguno está ocupado, elegí otros
    libres (nunca `5090`, `5173`, `4321` ni `5433`).
 8. Anotá el **composeId** y el **environmentId** de staging (la barra de
@@ -160,44 +201,39 @@ certificado comodín sale por DNS-01 (Cloudflare), como producción.
 
 ## 5. El borde de staging (basic auth y noindex)
 
-El borde es el Caddy de `infra/edge/` (uno para todo el servidor). Los bloques
-de staging copian los de producción de
-[`infra/edge/sites/tiendafy.caddy`](../infra/edge/sites/tiendafy.caddy), con
-los puertos de staging, **basic auth** y **noindex**:
+El borde es el Caddy de `infra/edge/` (uno para todo el servidor; en la VPS,
+el contenedor `edge-caddy`). Los bloques de staging están en su propio
+archivo,
+[`infra/edge/sites/tiendafy.staging.caddy`](../infra/edge/sites/tiendafy.staging.caddy):
+los de producción con los puertos de staging, **basic auth** y **noindex**
+(`X-Robots-Tag: noindex, nofollow`). Dos cosas que no se ven a simple vista:
 
-```caddy
-api.stg.{$TIENDAFY_DOMAIN} {
-	import security_headers
-	import tiendafy_tls
-	header X-Robots-Tag "noindex, nofollow"
-	basic_auth {
-		# el hash: docker run --rm caddy:2-alpine caddy hash-password
-		<usuario> <hash-bcrypt>
-	}
-	reverse_proxy 172.17.0.1:5081
-}
+- El basic auth deja pasar el `OPTIONS`: el navegador manda el preflight de
+  CORS siempre sin credenciales, y un `401` ahí rompe cada llamada del panel y
+  de la tienda a `api.stg`. Quien prueba en el navegador abre una vez
+  `https://api.stg.puenteoriente.com.ar/health` con el usuario de staging, para
+  que el navegador lo recuerde también para la API.
+- El usuario y el hash no están en el repo: van en
+  `sites/tiendafy.staging.users` (ignorado por git), una línea
+  `<usuario> <hash-bcrypt>`. Si falta, Caddy no carga la config nueva: staging
+  nunca queda abierto.
 
-admin.stg.{$TIENDAFY_DOMAIN} {
-	import security_headers
-	import tiendafy_tls
-	header X-Robots-Tag "noindex, nofollow"
-	basic_auth { <usuario> <hash-bcrypt> }
-	reverse_proxy 172.17.0.1:8091
-}
+En la VPS, como root (el hash sale del mismo Caddy del borde, con la
+contraseña por stdin; nunca como argumento):
 
-stg.{$TIENDAFY_DOMAIN}, *.stg.{$TIENDAFY_DOMAIN} {
-	import security_headers
-	import block_internal
-	import tiendafy_tls
-	header X-Robots-Tag "noindex, nofollow"
-	basic_auth { <usuario> <hash-bcrypt> }
-	reverse_proxy 172.17.0.1:3901
-}
+```bash
+cd /srv/tiendafy/infra/edge/sites
+install -o deploy -g deploy -m 664 <copia del repo>/infra/edge/sites/tiendafy.staging.caddy .
+hash=$(printf '%s\n' "$BASIC_AUTH_PASSWORD" | docker exec -i edge-caddy caddy hash-password | tail -1)
+printf 'staging %s\n' "$hash" > tiendafy.staging.users && chown root:deploy tiendafy.staging.users && chmod 640 tiendafy.staging.users
+docker exec edge-caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker exec edge-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
 
-El hash va en el Caddy; el usuario y la contraseña, en el archivo de
-contraseñas y en el secreto `STAGING_BASIC_AUTH` de GitHub (`usuario:contraseña`).
-Después de editar: `docker exec edge-caddy-1 caddy reload`.
+El usuario y la contraseña van al archivo de contraseñas y al secreto
+`STAGING_BASIC_AUTH` de GitHub (`usuario:contraseña`). Para volver atrás: sacar
+los dos archivos y el mismo `reload`. Los certificados de `stg`, `*.stg`,
+`api.stg` y `admin.stg` salen solos por DNS-01 en el primer reload.
 
 Sin credenciales, staging responde `401` esté la app arriba o caída: por eso
 el health check del workflow manda `STAGING_BASIC_AUTH` y exige `200`. Con un
@@ -232,10 +268,14 @@ de un ambiente, su deploy queda en *skipped* con un notice y no toca nada.
 
 ## 7. Datos de staging (el anonimizador)
 
-En la VPS, desde el checkout de `/srv/tiendafy` actualizado, como root (o un
-usuario del grupo docker):
+En la VPS, como root (o un usuario del grupo docker), desde una **copia** del
+repo en el commit que corre staging, en una carpeta 0700. No desde el checkout
+de `/srv/tiendafy`: es el de producción (de ahí lee el borde) y tiene cambios
+locales; actualizarlo para esto toca producción.
 
 ```bash
+install -d -m 700 ~/tiendafy-refresh && cd ~/tiendafy-refresh
+curl -fsSL https://github.com/alanshalem/tiendafy/archive/<sha de staging>.tar.gz | tar xz --strip-components=1
 STAGING_APP_NAME=<appName de staging> ./infra/refresh-staging.sh
 ```
 
@@ -263,6 +303,19 @@ guardas lo sostienen:
   ANONYMIZE_SCHEMA_SQL=schema.sql bash infra/tests/anonymize-db.test.sh
   ```
 
+  Corrélo también con el esquema de **staging** (el mismo `pg_dump` contra
+  `<appName de staging>-postgres-1`): el anonimizador corre después del
+  `migrate` de staging, así que ve ese esquema, no el de producción.
+
+**Entrar al panel de staging.** El refresh deja a los usuarios del panel sin
+contraseña y staging no manda mails (el de "Olvidé mi contraseña" solo se
+anota en el log, sin el link). Cada uno elige una contraseña para su usuario,
+por stdin (12 caracteres o más), con los mismos frenos que el refresh:
+
+```bash
+STAGING_APP_NAME=<appName de staging> ./infra/staging-admin-password.sh <email del panel>
+```
+
 ## 8. El primer deploy de staging
 
 Con todo lo anterior, un push a `main` con CI verde despliega staging. Para
@@ -273,7 +326,8 @@ sha=$(gh run list --workflow CI --branch main --status success --limit 1 --json 
 gh workflow run deploy.yml -f environment=staging -f ref="$sha"
 ```
 
-El job `plan` verifica que las tres imágenes estén en GHCR (anónimas); el job
+El job `plan` verifica que las tres imágenes estén en GHCR (con el token del
+workflow: son privadas); el job
 `deploy` mergea `IMAGE_TAG` en el env del ambiente, actualiza command y
 branch, llama `compose.deploy`, espera y pide `/health` (200), la tienda y el
 panel con el basic auth. Después, la sección "Datos de staging (el
@@ -494,7 +548,7 @@ Environment de staging.
 | ARCA (facturación) | certificados por tienda | `fiscal_certificates` y `fiscal_access_tokens` se borran; `fiscal_documents` quedan a consumidor final |
 | Correo Argentino / Andreani / Zipnova | por tienda | sus `*_configs` se borran; los seguimientos se reemplazan |
 | Email (Resend) | `RESEND_API_KEY` | **vacío**: los mails solo van al log |
-| Storage (R2) | `tiendafy-media` / `tiendafy-private` | buckets `-stg` con un token acotado a ellos |
+| Storage (R2) | `tiendafy-media` / `tiendafy-private` | buckets `-stg` con un token acotado a ellos; mientras no existan, valores de relleno `.invalid` (sección "El compose de staging en Dokploy") |
 | Turnstile, Google OAuth, Sentry | `TURNSTILE_*`, `GOOGLE_*`, `SENTRY_DSN_*` | vacío (o un DSN de staging) |
 | IA | claves por tienda | `ai_provider_credentials` se borra; `AI_DISABLED=true` apaga todo |
 | Analítica y ads (GA4, Google Ads, Pixel, Clarity) | `tracking_settings` por tienda | apagado y sin IDs |
@@ -513,6 +567,8 @@ cortando en la primera que falla:
 | `deploy-workflow.test.sh` | Corre los pasos de `deploy.yml`: el merge del env (por stdin, nunca en la línea de comandos), el rollback (tag, branch y `customGitBranch`), el health check con el basic auth y que la API corra el commit desplegado (`/version`) |
 | `workflows.test.sh` | Disparadores, permisos, actions por SHA, `persist-credentials` por checkout, los tags publicados, las secciones de este documento |
 | `deploy-sh.test.sh`, `deploy-buckets.test.sh`, `deploy-placeholders.test.sh` | `infra/deploy.sh` en sus dos caminos (y el rollback a mano con `PREDEPLOY_BACKUP=skip`) |
-| `refresh-staging.test.sh` | Los frenos de `refresh-staging.sh`, el orden y que el dump no quede tirado |
+| `refresh-staging.test.sh` | Los frenos de `refresh-staging.sh` (los de `infra/staging-guard.sh`), el orden y que el dump no quede tirado |
+| `staging-admin-password.test.sh` | Los mismos frenos en `staging-admin-password.sh`, que la contraseña no pase por un argumento ni salga por pantalla y que el hash sea un V3 de Identity que verifica |
+| `edge-staging.test.sh` | Que cada sitio de `tiendafy.staging.caddy` tenga basic auth (menos el `OPTIONS`) y noindex, los puertos de staging, ningún hash en el repo y que cargue después de `tiendafy.caddy` |
 | `anonymize-pii.test.sh`, `anonymize-db.test.sh` | El anonimizador contra el esquema y contra una base de verdad |
 | `test-infra.test.sh` | Que el runner corte en la primera guarda rota |

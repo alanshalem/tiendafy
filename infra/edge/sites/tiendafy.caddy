@@ -2,8 +2,7 @@
 # Tiendafy (producción). Los servicios escuchan en 127.0.0.1 (ver los puertos
 # en infra/docker/.env.prod): API 5080, tiendas 3000, panel 8090.
 #
-# Staging, el día que exista: copiar los bloques con {$TIENDAFY_STAGING_DOMAIN}
-# y los puertos de .env.staging, más el `X-Robots-Tag noindex`.
+# Staging (stg.<dominio>, basic auth y noindex) está en tiendafy.staging.caddy.
 # ============================================================
 
 # Los dominios de la plataforma usan certificados por DNS-01 (Cloudflare): el

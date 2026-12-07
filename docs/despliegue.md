@@ -77,12 +77,13 @@ contraseña** y sin sesiones (`password_hash` en NULL, `security_stamp` nuevo). 
 común de mandarle un email a un cliente real desde un ambiente de prueba.
 
 **Cómo se entra a staging después.** Los usuarios del panel conservan su email y
-sus tiendas, pero ninguna contraseña de producción sirve ahí. Entrá con el
-flujo de recuperación: en el login del panel de staging, *Olvidé mi contraseña*
-con tu email (o `POST /api/v1/auth/forgot` con `{ "email": "…" }`). Staging no
-tiene API key de Resend, así que el mail no sale: el link con el token queda en
-el log de la API (`docker compose … logs api | grep -i reset`). Abrí ese link y
-elegí una contraseña nueva. Para un usuario nuevo, `/auth/register` solo
+sus tiendas, pero ninguna contraseña de producción sirve ahí. *Olvidé mi
+contraseña* tampoco: staging no tiene API key de Resend, así que el mail no
+sale, y el log de la API anota solo el destinatario (enmascarado) y el asunto,
+no el link. Elegí una contraseña para tu usuario en la VPS, por stdin:
+`STAGING_APP_NAME=<appName de staging> ./infra/staging-admin-password.sh <tu email>`
+(los mismos frenos que el refresh; ver
+go-live-build-once.md → "Datos de staging (el anonimizador)"). Para un usuario nuevo, `/auth/register` solo
 funciona si el registro está abierto (`GET /api/v1/auth/registration-open`).
 
 **Buckets.** `deploy.sh staging` se niega a seguir si `MEDIA_BUCKET` o
@@ -112,7 +113,7 @@ repos de cking y ckinsight.
 |---|---|
 | El repo | **`/srv/tiendafy`**, de `deploy`. Es una ruta absoluta, en la raíz del disco: `cd /srv/tiendafy`, no `~/srv` (el home de `deploy` es `/home/deploy` y ahí no hay nada de Tiendafy) |
 | Variables de producción | `/srv/tiendafy/infra/docker/.env.prod` (`chmod 600`; git lo ignora, así que no aparece en `git status`) |
-| El borde (Caddy) | `/srv/tiendafy/infra/edge/`: `docker-compose.yml`, su `.env`, el `Caddyfile` y un archivo por sistema en `sites/`. Proyecto compose `edge`, contenedor `edge-caddy-1` |
+| El borde (Caddy) | `/srv/tiendafy/infra/edge/`: `docker-compose.yml`, su `.env`, el `Caddyfile` y un archivo por sistema en `sites/`. Proyecto compose `edge`, contenedor `edge-caddy` |
 | Backups | `/srv/tiendafy/infra/docker/backups/prod/`: los diarios (`tiendafy-*.dump` y `dpkeys-*.tgz`), las copias previas a cada deploy (`tiendafy-predeploy-*.dump`) y las de un cambio de major (`pg-upgrade-<fecha>/`). Es de `deploy` con permisos 0700 y los archivos 0600 (`pg-backup` se los devuelve y `deploy.sh` lo vuelve a asegurar). **Equivale a todos los secretos de las tiendas**: ver *Backups* |
 | Control semanal de backups | `/srv/tiendafy/infra/docker/backups/check.log`, si está el cron de `deploy` (`crontab -l`) |
 | La base y el keyring | Volúmenes de Docker `tiendafy-prod_pgdata18` y `tiendafy-prod_dpkeys` (`docker volume ls`). El de la 16 (`tiendafy-prod_pgdata`), si existe, es la vuelta atrás del cambio de major |

@@ -1,0 +1,3 @@
+# Usuarios del basic auth de staging (<usuario> <hash-bcrypt>): viven solo en
+# la VPS. Ver tiendafy.staging.caddy.
+*.users
