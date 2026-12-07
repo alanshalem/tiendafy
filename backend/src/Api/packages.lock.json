@@ -30,9 +30,9 @@
       },
       "Google.GenAI": {
         "type": "Direct",
-        "requested": "[1.27.0, )",
-        "resolved": "1.27.0",
-        "contentHash": "hIoqvTL8Vf5E+kxGws/PkWlGgUFEZicl3kslIMOHf1u4cQGgbgQLJHvfLK2IqLzy9nAdjrrO4TIgqBTmMQG7qQ==",
+        "requested": "[2.3.0, )",
+        "resolved": "2.3.0",
+        "contentHash": "OKBIJdjUVhAWjjY4mmsVq9FvNq8xRcmwngyiqT4BRZhB5v0N2hnbc0l/orwiNnkgMzrKjAZoBRv1uBVdtivd7g==",
         "dependencies": {
           "Google.Apis.Auth": "1.69.0",
           "Microsoft.Extensions.AI.Abstractions": "10.6.0",
