@@ -5,7 +5,7 @@
  *
  *   pnpm verify               todo (frontend + backend)
  *   pnpm verify --front       solo panel, tienda y tipos compartidos
- *   pnpm verify --back        solo el backend
+ *   pnpm verify --back        solo el backend (y las guardas de infra)
  *   pnpm verify --coverage    los tests del front con cobertura (como CI)
  *   pnpm verify --seq         todo de a uno (máquina cargada)
  *
@@ -152,6 +152,9 @@ if (back) {
   } else {
     console.log('\nBackend: sin build no hay tests (ver .verify/build-backend.log)');
   }
+  // Las guardas de infra (job guards de CI): resuelven el compose con Docker,
+  // como los tests de integración.
+  await phase('Guardas de infra', [['guardas-infra', 'node scripts/test-infra.mjs']]);
 }
 
 clearInterval(sampler);

@@ -57,14 +57,15 @@ flowchart TB
 - **Una imagen por app para todos los ambientes**: la URL de la API, el origin
   del panel y los DSN de Sentry se inyectan al arrancar el contenedor, no al
   compilar (ver [ADR 0004](./adr/0004-una-imagen-y-un-compose.md)).
-- **Migraciones como paso de deploy**: `infra/deploy.sh` trae las imágenes,
-  copia la base, corre `dotnet Api.dll migrate` con la imagen nueva y recién
-  ahí recambia los contenedores (`Database__MigrateOnStartup=false` en prod).
-- **CI/CD**: `docker-release.yml` construye una vez por push a `main` y publica
-  en GHCR. Hoy se despliega a mano en el servidor (`./infra/deploy.sh prod
-  sha-XXXXXXX`): el workflow sabe desplegar staging y producción por SSH, pero
-  saltea esos pasos mientras el repo no tenga las variables `STAGING_DOMAIN` y
-  `PLATFORM_DOMAIN` (ver [despliegue.md](./despliegue.md)).
+- **Migraciones como paso de deploy**: el one-shot `migrate` del compose copia
+  la base (`pre-deploy-backup`), corre `dotnet Api.dll migrate` con la imagen
+  nueva y recién ahí arranca la API (`Database__MigrateOnStartup=false`).
+- **CI/CD build-once**: `ci.yml` construye una vez por push a `main` y publica
+  en GHCR `ghcr.io/alanshalem/tiendafy-{api,storefront,admin}:sha-<commit>`
+  después de los tests y de Trivy; `deploy.yml` despliega staging con cada
+  `main` verde y producción con un tag `v*`, por la API de Dokploy (ver
+  [despliegue.md](./despliegue.md) y [go-live-build-once.md](./go-live-build-once.md)).
+  `./infra/deploy.sh` queda como plan B a mano.
 - **El keyring es crítico**: `dpkeys` cifra los secretos de las tiendas. Sin él
   la API no arranca en producción (fail-fast), y un dump sin su keyring no
   sirve; por eso `pg-backup` copia los dos.

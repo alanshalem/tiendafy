@@ -1,0 +1,17 @@
+# Vulnerabilities knowingly accepted in the CI image scan (.github/workflows/ci.yml, images job: the
+# production api, storefront and admin images). Every entry carries its reason and an expiry date: once it
+# expires, Trivy reports it again and CI fails, so nothing stays ignored forever. When the base image ships
+# the fix, remove the entry. The same findings and reasons as the other repos of this ecosystem
+# (alanshalem, ting, wearemaking, quantify), read from the images on 2026-12-06.
+
+# Alpine base images (node:26-alpine for storefront/admin, nginx-unprivileged:alpine for admin): busybox httpd
+# is not used — the storefront runs Node, the admin runs nginx, neither invokes the busybox httpd applet.
+CVE-2026-140044 exp:2026-12-31
+# Alpine base images (node:26-alpine, nginx-unprivileged:alpine): the OpenSSL QUIC finding is in the system
+# libssl3/libcrypto3 package, which these services do not load (Node bundles its own OpenSSL; nginx links the
+# one it needs).
+CVE-2026-107494 exp:2026-12-31
+CVE-2026-124709 exp:2026-12-31
+# Debian base image (mcr.microsoft.com/dotnet/aspnet:10.0): libzstd1 is a system library bundled with the
+# image, not reachable from the API service; only the next Debian base removes it.
+CVE-2026-124851 exp:2026-12-31

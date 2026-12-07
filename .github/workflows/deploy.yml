@@ -1,0 +1,604 @@
+# Deploys to Dokploy the images CI built, scanned and published for one commit
+# (ghcr.io/alanshalem/tiendafy-{api,storefront,admin}:sha-<commit>); nothing is rebuilt on the VPS. A green CI run of a
+# push to main deploys staging; a pushed v* tag deploys production with the images of the tag's commit, the ones staging
+# ran; running it by hand with an older tag is the rollback. After every deploy it verifies the public /health, that the
+# API runs the deployed commit (/version) and, on failure, redeploys the previous IMAGE_TAG and branch and fails. Step by
+# step: docs/go-live-build-once.md.
+#
+# Until the go-live (the two Dokploy composes and the GitHub variables/secrets are not set up yet) the deploy job SKIPS
+# with a notice instead of failing red: see the "Deploy on Dokploy" plan step. Every action is pinned by SHA; the deploy
+# job uses none (only the runner's gh, docker, curl, jq and bash). The repo is public, so the GHCR images are public
+# and Dokploy pulls them with no token: the image check reads them anonymously.
+name: Deploy
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && format('Deploy {0} to {1}', inputs.ref, inputs.environment) ||
+  github.event_name == 'push' && format('Deploy {0} to production', github.ref_name) ||
+  format('Deploy sha-{0} to staging', github.event.workflow_run.head_sha) }}
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [staging, production]
+        required: true
+      ref:
+        description: A release tag (v1.0.0) or, for staging only, a full 40-character commit SHA
+        type: string
+        required: true
+
+# Nothing by default; each job asks for what it needs below.
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan (environment, version, published images)
+    # A CI run counts only when it is green and comes from a push to main of this repository (never a pull request).
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Read through the API: a tag's commit, the CI runs of that commit, and the compose file that names the images. No
+    # checkout keeps a token in .git/config.
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      environment: ${{ steps.plan.outputs.environment }}
+      version: ${{ steps.plan.outputs.version }}
+      sha: ${{ steps.plan.outputs.sha }}
+      branch: ${{ steps.plan.outputs.branch }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+      services: ${{ steps.images.outputs.services }}
+    steps:
+      # environment: staging or production. version: the tag, or sha-<commit> for a staging deploy of a commit.
+      # branch: what Dokploy clones for the compose files; a tag for a release (the files of the deployed commit), main
+      # for a commit on staging.
+      - name: Environment and version
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          INPUT_REF: ${{ inputs.ref }}
+          GH_TOKEN: ${{ github.token }}
+          DOKPLOY_URL: ${{ vars.DOKPLOY_URL }}
+          SITE_URL_STAGING: ${{ vars.SITE_URL_STAGING }}
+          SITE_URL_PRODUCTION: ${{ vars.SITE_URL_PRODUCTION }}
+          DOKPLOY_COMPOSE_ID_STAGING: ${{ vars.DOKPLOY_COMPOSE_ID_STAGING }}
+          DOKPLOY_COMPOSE_ID_PRODUCTION: ${{ vars.DOKPLOY_COMPOSE_ID_PRODUCTION }}
+          DOKPLOY_ENVIRONMENT_ID_STAGING: ${{ vars.DOKPLOY_ENVIRONMENT_ID_STAGING }}
+          DOKPLOY_ENVIRONMENT_ID_PRODUCTION: ${{ vars.DOKPLOY_ENVIRONMENT_ID_PRODUCTION }}
+          DOKPLOY_API_KEY_STAGING: ${{ secrets.DOKPLOY_API_KEY_STAGING }}
+          DOKPLOY_API_KEY_PRODUCTION: ${{ secrets.DOKPLOY_API_KEY_PRODUCTION }}
+          STAGING_BASIC_AUTH: ${{ secrets.STAGING_BASIC_AUTH }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1" >&2; exit 1; }
+          # sha = the commit a tag points at (an annotated tag is an object of its own: follow it to the commit).
+          resolve_tag() {
+            [[ $1 =~ ^v[0-9A-Za-z._-]+$ ]] || fail "\"$1\" is not a release tag (v1.0.0)"
+            local object type
+            object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$1" --jq '.object.sha + " " + .object.type') ||
+              fail "the tag $1 does not exist on GitHub"
+            type=${object#* }
+            sha=${object% *}
+            if [ "$type" = tag ]; then
+              sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.object.sha')
+            fi
+          }
+          case $EVENT in
+            workflow_run)
+              environment=staging sha=$RUN_SHA version="sha-$RUN_SHA" branch=main
+              # A re-run of an older CI must not move staging backwards, and Dokploy clones main for the compose files:
+              # deploy only the newest commit of main that CI ran on. Commits without CI on top of it ([skip ci]) do not
+              # supersede it.
+              head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.sha')
+              newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1" \
+                --jq '.workflow_runs[0].head_sha // ""')
+              if [ "$head" != "$sha" ] && [ "$newest" != "$sha" ]; then
+                echo "::notice::$version superseded by a newer main commit ($newest): staging gets that one once its CI is green"
+                echo "deploy=false" >>"$GITHUB_OUTPUT"
+                exit 0
+              fi
+              [ "$head" = "$sha" ] || echo "main moved on ($head) only through commits without CI: deploying $version"
+              ;;
+            push)
+              environment=production version=$GITHUB_REF_NAME branch=$GITHUB_REF_NAME
+              resolve_tag "$GITHUB_REF_NAME"
+              ;;
+            workflow_dispatch)
+              if [[ $INPUT_REF =~ ^[0-9a-f]{40}$ ]]; then
+                [ "$INPUT_ENVIRONMENT" = staging ] ||
+                  fail "production deploys a release tag, not a commit: run it again with the tag (gh release list, git tag --list 'v*')"
+                environment=staging sha=$INPUT_REF version="sha-$INPUT_REF" branch=main
+              else
+                case $INPUT_ENVIRONMENT in
+                  staging) environment=staging ;;
+                  production) environment=production ;;
+                  *) fail "unknown environment \"$INPUT_ENVIRONMENT\"" ;;
+                esac
+                resolve_tag "$INPUT_REF"
+                version=$INPUT_REF branch=$INPUT_REF
+              fi
+              ;;
+            *) fail "unexpected event $EVENT" ;;
+          esac
+          [[ $sha =~ ^[0-9a-f]{40}$ ]] || fail "could not resolve the commit of $version"
+          # Skip cleanly until the go-live sets everything up: the workflow is merged before the Dokploy composes and the
+          # GitHub variables/secret exist, and a red run on every green main would be noise. Once every value below is
+          # set, the same run deploys. This runs before the GHCR image check, so a missing setup never fails there.
+          env_upper=$(printf '%s' "$environment" | tr '[:lower:]' '[:upper:]')
+          missing=""
+          for name in DOKPLOY_URL; do
+            [ -n "${!name:-}" ] || missing="$missing $name"
+          done
+          for name in DOKPLOY_COMPOSE_ID DOKPLOY_ENVIRONMENT_ID SITE_URL DOKPLOY_API_KEY; do
+            var="${name}_$env_upper"
+            [ -n "${!var:-}" ] || missing="$missing $var"
+          done
+          # El health check de staging pasa el basic auth del borde con este
+          # secret (user:password); sin él no se puede verificar que la app
+          # responde y el deploy se saltea limpio.
+          if [ "$environment" = staging ]; then
+            [ -n "${STAGING_BASIC_AUTH:-}" ] || missing="$missing STAGING_BASIC_AUTH"
+          fi
+          if [ -n "$missing" ]; then
+            echo "::notice::Dokploy is not configured yet for the $environment environment (missing:$missing)."
+            echo "::notice::Nothing was touched. Set the values in docs/go-live-build-once.md → \"Variables y secretos de GitHub\", then re-run this workflow."
+            echo "deploy=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The images job publishes only when the whole CI run passed: only a commit whose CI run on main is green is
+          # deployed (a [skip ci] commit has no run at all).
+          green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&event=push&status=success&per_page=1" \
+            --jq '.total_count')
+          if [ "$green" = 0 ]; then
+            # GitHub deletes runs after the retention period: an old release tag has no run left, though its images are
+            # still in GHCR. A production rollback by hand may then deploy it; the next step still requires its images.
+            any=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&event=push&per_page=1" \
+              --jq '.total_count')
+            if [ "$EVENT" = workflow_dispatch ] && [ "$environment" = production ] && [ "$any" = 0 ]; then
+              echo "::notice::No CI run of $sha is left (GitHub deleted it after the retention period): the green-run check is waived for this rollback of $version, and the next step requires its images to pull anonymously"
+            else
+              echo "::error::$version points at commit $sha, which has no green CI run on main: CI did not publish it (for" >&2
+              echo "::error::example a [skip ci] commit) or its run failed. Tag the latest commit with a green CI run instead" >&2
+              echo "::error::(docs/go-live-build-once.md → \"Publicar en producción\"):" >&2
+              echo "::error::sha=\$(gh run list --workflow CI --branch main --status success --limit 1 --json headSha -q '.[0].headSha')" >&2
+              echo "::error::git tag -a vX.Y.Z \"\$sha\" -m vX.Y.Z && git push origin vX.Y.Z (bump: release-tagging skill)" >&2
+              exit 1
+            fi
+          fi
+          {
+            echo "deploy=true"
+            echo "environment=$environment"
+            echo "version=$version"
+            echo "sha=$sha"
+            echo "branch=$branch"
+          } >>"$GITHUB_OUTPUT"
+          echo "Deploy $version ($sha) to $environment"
+
+      # The images the commit's own infra/compose.dokploy.yml runs (api, storefront and admin), each checked anonymously,
+      # the way Dokploy pulls them (the repo is public, so the packages are public and pull with no token): a missing
+      # image or a private package fails here, before Dokploy is touched, instead of halfway through a deploy.
+      - name: The images exist in GHCR
+        id: images
+        if: steps.plan.outputs.deploy == 'true'
+        env:
+          SHA: ${{ steps.plan.outputs.sha }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          services=$(gh api "repos/$GITHUB_REPOSITORY/contents/infra/compose.dokploy.yml?ref=$SHA" --jq '.content' | base64 -d |
+            sed -n 's/^ *image: ghcr\.io\/[^/]*\/tiendafy-\([a-z-]*\):.*/\1/p' | sort -u | tr '\n' ' ')
+          services=${services% }
+          if [ -z "$services" ]; then
+            echo "::error::infra/compose.dokploy.yml of $SHA names no ghcr.io image"
+            exit 1
+          fi
+          echo "services=$services" >>"$GITHUB_OUTPUT"
+          for service in $services; do
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tiendafy-$service:sha-$SHA"
+            if output=$(docker manifest inspect "$image" 2>&1 >/dev/null); then
+              echo "Found $image"
+            elif grep -qi 'manifest unknown\|no such manifest\|not found' <<<"$output"; then
+              echo "::error::$image does not exist: $VERSION points at commit $SHA, for which CI published no $service image"
+              echo "::error::(a commit from before images were published, or its publish step failed: re-run its CI). Tag the"
+              echo "::error::latest commit with a green CI run instead:"
+              echo "::error::sha=\$(gh run list --workflow CI --branch main --status success --limit 1 --json headSha -q '.[0].headSha')"
+              exit 1
+            else
+              echo "::error::$image cannot be read anonymously: $output"
+              echo "::error::Dokploy pulls without credentials: make the tiendafy-$service package public"
+              echo "::error::(docs/go-live-build-once.md → \"Paquetes públicos en GHCR\")."
+              exit 1
+            fi
+          done
+
+  deploy:
+    name: Deploy ${{ needs.plan.outputs.version }} to ${{ needs.plan.outputs.environment }}
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    # More than its own waits (up to 15 min for another deploy, 15 for this one, about 1 for the health check and 15
+    # for a rollback), so a stuck deploy ends with the workflow's message, not GitHub's timeout.
+    timeout-minutes: 55
+    # The job needs no GitHub permission: it reads no code (the compose files are cloned by Dokploy, not here).
+    permissions: {}
+    # One deploy per environment at a time, never cancelled halfway (a newer one waits for it).
+    concurrency:
+      group: deploy-${{ needs.plan.outputs.environment }}
+      cancel-in-progress: false
+    # The Dokploy panel URL, the per-environment compose/environment ids, the site URL and the API key live in
+    # repository variables/secrets (not GitHub environments, so a missing setup skips instead of failing the run):
+    # docs/go-live-build-once.md → "Variables y secretos de GitHub". The steps below pick the values of $ENVIRONMENT by name.
+    env:
+      DOKPLOY_URL: ${{ vars.DOKPLOY_URL }}
+      SITE_URL_STAGING: ${{ vars.SITE_URL_STAGING }}
+      SITE_URL_PRODUCTION: ${{ vars.SITE_URL_PRODUCTION }}
+      DOKPLOY_COMPOSE_ID_STAGING: ${{ vars.DOKPLOY_COMPOSE_ID_STAGING }}
+      DOKPLOY_COMPOSE_ID_PRODUCTION: ${{ vars.DOKPLOY_COMPOSE_ID_PRODUCTION }}
+      DOKPLOY_ENVIRONMENT_ID_STAGING: ${{ vars.DOKPLOY_ENVIRONMENT_ID_STAGING }}
+      DOKPLOY_ENVIRONMENT_ID_PRODUCTION: ${{ vars.DOKPLOY_ENVIRONMENT_ID_PRODUCTION }}
+      DOKPLOY_API_KEY_STAGING: ${{ secrets.DOKPLOY_API_KEY_STAGING }}
+      DOKPLOY_API_KEY_PRODUCTION: ${{ secrets.DOKPLOY_API_KEY_PRODUCTION }}
+      STAGING_BASIC_AUTH: ${{ secrets.STAGING_BASIC_AUTH }}
+      ENVIRONMENT: ${{ needs.plan.outputs.environment }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      BRANCH: ${{ needs.plan.outputs.branch }}
+      SERVICES: ${{ needs.plan.outputs.services }}
+    steps:
+      # IMAGE_TAG of the Dokploy environment (the service's Environment tab references it), then the service's command,
+      # branch and autodeploy (off: only this workflow deploys), then the deploy, waiting until Dokploy says done or
+      # error. The IMAGE_TAG and branch that were there before are kept, so the rollback step can go back to them.
+      - name: Deploy on Dokploy
+        run: |
+          set -euo pipefail
+          # On stderr: inside $(...) a message on stdout would be swallowed by the caller.
+          fail() { echo "::error::$1" >&2; exit 1; }
+          env_upper=$(printf '%s' "$ENVIRONMENT" | tr '[:lower:]' '[:upper:]')
+
+          # The per-environment values, by name (the api key stays a shell variable: it reaches curl as config on
+          # stdin below, never on a command line). The plan job already skipped the run when any of these was missing.
+          var="DOKPLOY_COMPOSE_ID_$env_upper" && DOKPLOY_COMPOSE_ID="${!var}"
+          var="DOKPLOY_ENVIRONMENT_ID_$env_upper" && DOKPLOY_ENVIRONMENT_ID="${!var}"
+          var="DOKPLOY_API_KEY_$env_upper" && DOKPLOY_API_KEY="${!var}"
+
+          # Every call to Dokploy's API goes through here (its REST form: GET with query parameters, POST with a JSON
+          # body, the key in the x-api-key header). Nothing secret goes on a command line, where any process on the
+          # runner can read it: the key reaches curl as a config file (process substitution of the printf builtin) and
+          # a POST body (for environment.update, the env with its secrets) on stdin.
+          # A read that gets no answer, 429 or 5xx is retried 3 times (5, 10, 15 s); a write is sent once, since Dokploy
+          # may have applied it before failing (a second compose.deploy would queue a second deploy).
+          dokploy() { # dokploy GET <procedure> [query string] | dokploy POST <procedure> < JSON body
+            local method=$1 procedure=$2 query=${3:-} url response status body attempt=1 attempts=1
+            url="${DOKPLOY_URL%/}/api/$procedure"
+            local args=(--silent --show-error --max-time 30 --write-out '\n%{http_code}' --header 'Accept: application/json')
+            if [ "$method" = GET ]; then
+              url="$url?$query"
+              attempts=4
+            else
+              args+=(--request POST --header 'Content-Type: application/json' --data-binary @-)
+            fi
+            while :; do
+              if response=$(curl --config <(printf 'header = "x-api-key: %s"\n' "$DOKPLOY_API_KEY") "${args[@]}" "$url"); then
+                status=${response##*$'\n'}
+                body=${response%$'\n'*}
+              else
+                status=000 body=
+              fi
+              case $status in
+                000 | 429 | 5??)
+                  if [ $attempt -lt $attempts ]; then
+                    echo "::warning::Dokploy $procedure: $([ "$status" = 000 ] && echo 'no answer' || echo "answered $status"), retrying in $((attempt * 5)) s" >&2
+                    sleep $((attempt * 5))
+                    attempt=$((attempt + 1))
+                    continue
+                  fi
+                  ;;
+              esac
+              break
+            done
+            if [ "$status" = 000 ]; then
+              fail "Dokploy $procedure: no answer from $DOKPLOY_URL"
+            elif [ "$status" = 401 ] || [ "$status" = 403 ]; then
+              fail "Dokploy $procedure answered $status: DOKPLOY_API_KEY_$env_upper is wrong or revoked"
+            elif [ "$status" != 200 ]; then
+              fail "Dokploy $procedure answered $status: $(jq -r '.message? // empty' <<<"$body" 2>/dev/null | head -c 300)"
+            fi
+            printf '%s' "$body"
+          }
+          # set_env_line KEY VALUE: the env on stdin, with KEY=VALUE in place of its line (or appended). Every other line
+          # goes through untouched: Dokploy's environment.update REPLACES the whole field, and in production that field
+          # holds the secrets, so a lone "IMAGE_TAG=…" would wipe them.
+          set_env_line() {
+            awk -v key="$1" -v value="$2" '
+              index($0, key "=") == 1 { if (!done) print key "=" value; done = 1; next }
+              { print }
+              END { if (!done) print key "=" value }
+            '
+          }
+          query="composeId=$(jq -rn --arg id "$DOKPLOY_COMPOSE_ID" '$id | @uri')"
+          compose_status() { dokploy GET compose.one "$query" | jq -r '.composeStatus'; }
+          # The newest deployment of the service (Dokploy creates it when the queued deploy starts).
+          newest_deployment() {
+            dokploy GET deployment.allByCompose "$query" |
+              jq -c 'map({deploymentId, status, createdAt}) | sort_by(.createdAt) | last // {}'
+          }
+
+          compose=$(dokploy GET compose.one "$query")
+          app_name=$(jq -r '.appName' <<<"$compose")
+          [[ $app_name =~ ^[a-zA-Z0-9._-]+$ ]] || fail "compose.one returned no usable appName"
+          # The branch the compose is on now (a tag for production), restored on rollback. A GitHub-app source keeps it in
+          # branch, a plain git URL in customGitBranch; compose.update below sends both, so either source works.
+          PREVIOUS_BRANCH=$(jq -r 'if .sourceType == "git" then (.customGitBranch // "") else (.branch // "") end' <<<"$compose")
+
+          # The environment's env is a KEY=VALUE string (one per line) that holds secrets: read it once, never echo it.
+          # Empty means a broken read (it holds IMAGE_TAG and PREDEPLOY_BACKUP since the go-live): writing then would
+          # leave the environment with nothing but IMAGE_TAG.
+          existing_env=$(dokploy GET environment.one "environmentId=$(jq -rn --arg id "$DOKPLOY_ENVIRONMENT_ID" '$id | @uri')" |
+            jq -r '.env // ""')
+          [ -n "$existing_env" ] ||
+            fail "the env of the $ENVIRONMENT environment came back empty; nothing was written (docs/go-live-build-once.md → \"Si un deploy falla\")"
+          PREVIOUS_TAG=$(printf '%s\n' "$existing_env" | sed -n 's/^IMAGE_TAG=//p' | head -n 1)
+          if [ -n "$PREVIOUS_TAG" ]; then
+            echo "Running IMAGE_TAG before this deploy: $PREVIOUS_TAG (branch ${PREVIOUS_BRANCH:-none})"
+          else
+            echo "::warning::No IMAGE_TAG yet: if this deploy fails there is no previous image to roll back to"
+          fi
+          {
+            echo "PREVIOUS_TAG=$PREVIOUS_TAG"
+            echo "PREVIOUS_BRANCH=$PREVIOUS_BRANCH"
+          } >>"$GITHUB_ENV"
+
+          # A deploy already running (pressed in the panel) finishes first: its result is not this one.
+          deadline=$((SECONDS + 15 * 60))
+          while :; do
+            current=$(compose_status)
+            [ "$current" = running ] || break
+            [ $SECONDS -lt $deadline ] || fail "another deploy of this service is still running after 15 minutes"
+            echo "Another deploy of this service is running; waiting for it."
+            sleep 10
+          done
+          before=$(newest_deployment | jq -r '.deploymentId // ""')
+
+          # From here on Dokploy changes: the rollback step acts only once this is set.
+          echo "DEPLOY_STARTED=true" >>"$GITHUB_ENV"
+          # The merged env holds the secrets: it reaches jq and curl on stdin (printf is a builtin), never as an argument.
+          merged_env=$(printf '%s\n' "$existing_env" | set_env_line IMAGE_TAG "sha-$SHA" | set_env_line PREDEPLOY_BACKUP run)
+          printf '%s' "$merged_env" | jq -Rs --arg id "$DOKPLOY_ENVIRONMENT_ID" '{environmentId: $id, env: .}' |
+            dokploy POST environment.update >/dev/null
+          command="compose -p $app_name --env-file infra/.env -f infra/compose.dokploy.yml up -d --remove-orphans --wait"
+          jq -n --arg id "$DOKPLOY_COMPOSE_ID" --arg command "$command" --arg branch "$BRANCH" \
+            '{composeId: $id, command: $command, branch: $branch, customGitBranch: $branch, autoDeploy: false}' |
+            dokploy POST compose.update >/dev/null
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          jq -n --arg id "$DOKPLOY_COMPOSE_ID" --arg title "$VERSION" \
+            --arg description "Images sha-$SHA, from GitHub Actions $run_url" \
+            '{composeId: $id, title: $title, description: $description}' |
+            dokploy POST compose.deploy >/dev/null
+          echo "Dokploy deploys $VERSION (images sha-$SHA, branch $BRANCH) as $app_name"
+
+          # Every 10 s, up to 15 minutes: first the new deployment appears (running), then it ends done or error.
+          deadline=$((SECONDS + 15 * 60))
+          while :; do
+            deployment=$(newest_deployment)
+            id=$(jq -r '.deploymentId // ""' <<<"$deployment")
+            status=$(jq -r '.status // ""' <<<"$deployment")
+            if [ -n "$id" ] && [ "$id" != "$before" ]; then
+              case $status in
+                done) echo "Dokploy: done"; break ;;
+                error | cancelled)
+                  fail "Dokploy: $status. Its log: $DOKPLOY_URL → the $ENVIRONMENT environment → the service → Deployments → \"$VERSION\" (docs/go-live-build-once.md → \"Si un deploy falla\")"
+                  ;;
+              esac
+            else
+              status=queued
+            fi
+            [ $SECONDS -lt $deadline ] ||
+              fail "Dokploy did not finish within 15 minutes (last status: $status); see its Deployments tab"
+            echo "Dokploy: $status (service $(compose_status))"
+            sleep 10
+          done
+
+      # The stack answers through the edge Caddy. Four checks, in both environments: the API's database-backed /health
+      # (exactly 200), the commit the API runs (/version answers the GIT_SHA that ci.yml bakes into the image: it must be
+      # the deployed one), the storefront and the admin (2xx or 3xx). Staging sits behind the edge's basic auth: without
+      # credentials every request answers 401, up or down, so the request carries them (secret STAGING_BASIC_AUTH,
+      # user:password, as curl config on stdin, never on a command line) and only a 200 proves the app is up.
+      - name: Health check
+        run: |
+          set -uo pipefail
+          env_upper=$(printf '%s' "$ENVIRONMENT" | tr '[:lower:]' '[:upper:]')
+          var="SITE_URL_$env_upper" && SITE_URL="${!var%/}"
+          [[ $SITE_URL =~ ^https://api\.[a-z0-9.-]+$ ]] || {
+            echo "::error::SITE_URL_$env_upper must be the API's https://api.<domain> URL (it is \"$SITE_URL\")"
+            exit 1
+          }
+          domain=${SITE_URL#https://api.}
+          auth=""
+          if [ "$ENVIRONMENT" = staging ]; then
+            [ -n "${STAGING_BASIC_AUTH:-}" ] || { echo "::error::STAGING_BASIC_AUTH is not set"; exit 1; }
+            auth=$STAGING_BASIC_AUTH
+          fi
+          check_url() { # check_url <label> <url> <accepted codes, a regex>
+            local label=$1 url=$2 accepted=$3 code attempt
+            for attempt in $(seq 1 12); do
+              code=$( { [ -z "$auth" ] || printf 'user = "%s"\n' "$auth"; } |
+                curl --config - --silent --output /dev/null --max-time 10 --write-out '%{http_code}' "$url")
+              if [[ $code =~ ^($accepted)$ ]]; then
+                echo "$label ($url) answered $code"
+                return 0
+              fi
+              echo "Attempt $attempt: $label ($url) answered $code"
+              sleep 5
+            done
+            echo "::error::$label ($url) did not answer as expected ($accepted); the rollback step redeploys the previous image"
+            return 1
+          }
+          # Dokploy says done even when nothing changed: if the service's Environment lacks the line that references the
+          # environment's IMAGE_TAG, the containers keep the old image. The API's /version says which commit it runs.
+          check_version() {
+            local url="https://api.$domain/version" running="" attempt ref='$'
+            for attempt in $(seq 1 12); do
+              running=$( { [ -z "$auth" ] || printf 'user = "%s"\n' "$auth"; } |
+                curl --config - --silent --fail --max-time 10 "$url" | jq -r '.sha // ""' 2>/dev/null)
+              if [ "$running" = "$SHA" ]; then
+                echo "api ($url) runs $SHA"
+                return 0
+              fi
+              echo "Attempt $attempt: api ($url) runs ${running:-an unknown commit}, not $SHA"
+              sleep 5
+            done
+            echo "::error::The API runs ${running:-an unknown commit}, not $SHA: Dokploy finished without changing the image. The service's Environment needs the line IMAGE_TAG=${ref}{{environment.IMAGE_TAG}} (docs/go-live-build-once.md → \"El compose de staging en Dokploy\"); the rollback step redeploys the previous image"
+            return 1
+          }
+          check_url api "https://api.$domain/health" 200 || exit 1
+          check_version || exit 1
+          check_url storefront "https://$domain/" '2[0-9][0-9]|3[0-9][0-9]' || exit 1
+          check_url admin "https://admin.$domain/" '2[0-9][0-9]|3[0-9][0-9]' || exit 1
+
+      # The safety net (owner decision L69): if anything above failed after the deploy changed Dokploy, put the previous
+      # IMAGE_TAG and branch back and deploy them, so the site is never left on a broken image. `up` recreates the
+      # containers before it starts them, so a failed pre-deploy-backup or migrate leaves the new API `created` and the
+      # site down: the rollback redeploys with PREDEPLOY_BACKUP=skip (the old images already ran on this database, and a
+      # broken backup must not block the way back; the empty-data check still runs). Then the run fails anyway.
+      - name: Roll back to the previous image (on failure)
+        if: failure()
+        env:
+          PREVIOUS_TAG: ${{ env.PREVIOUS_TAG }}
+          PREVIOUS_BRANCH: ${{ env.PREVIOUS_BRANCH }}
+          DEPLOY_STARTED: ${{ env.DEPLOY_STARTED }}
+        run: |
+          set -uo pipefail
+          fail() { echo "::error::$1" >&2; exit 1; }
+          if [ "${DEPLOY_STARTED:-}" != true ]; then
+            fail "The deploy failed before it changed anything on Dokploy: nothing to roll back."
+          fi
+          # Nothing to go back to: the first build-once deploy is done by hand, so this only happens when someone skipped
+          # that step (docs/go-live-build-once.md → "El corte de producción").
+          [ -n "${PREVIOUS_TAG:-}" ] ||
+            fail "No previous IMAGE_TAG to roll back to. The site may be down: docs/go-live-build-once.md → \"Si un deploy falla\"."
+          [ "$PREVIOUS_TAG" != "sha-$SHA" ] || fail "Nothing to roll back: $PREVIOUS_TAG was already running."
+          env_upper=$(printf '%s' "$ENVIRONMENT" | tr '[:lower:]' '[:upper:]')
+          var="DOKPLOY_COMPOSE_ID_$env_upper" && DOKPLOY_COMPOSE_ID="${!var}"
+          var="DOKPLOY_ENVIRONMENT_ID_$env_upper" && DOKPLOY_ENVIRONMENT_ID="${!var}"
+          var="DOKPLOY_API_KEY_$env_upper" && DOKPLOY_API_KEY="${!var}"
+          # The same client as the deploy step: the key as a config file, a POST body on stdin, reads retried, writes
+          # sent once.
+          dokploy() {
+            local method=$1 procedure=$2 query=${3:-} url response status body attempt=1 attempts=1
+            url="${DOKPLOY_URL%/}/api/$procedure"
+            local args=(--silent --show-error --max-time 30 --write-out '\n%{http_code}' --header 'Accept: application/json')
+            if [ "$method" = GET ]; then
+              url="$url?$query"
+              attempts=4
+            else
+              args+=(--request POST --header 'Content-Type: application/json' --data-binary @-)
+            fi
+            while :; do
+              if response=$(curl --config <(printf 'header = "x-api-key: %s"\n' "$DOKPLOY_API_KEY") "${args[@]}" "$url"); then
+                status=${response##*$'\n'}
+                body=${response%$'\n'*}
+              else
+                status=000 body=
+              fi
+              case $status in
+                000 | 429 | 5??)
+                  if [ $attempt -lt $attempts ]; then
+                    sleep $((attempt * 5)); attempt=$((attempt + 1)); continue
+                  fi
+                  ;;
+              esac
+              break
+            done
+            [ "$status" = 200 ] ||
+              fail "Dokploy $procedure answered $status while rolling back: $(jq -r '.message? // empty' <<<"$body" 2>/dev/null | head -c 300)"
+            printf '%s' "$body"
+          }
+          set_env_line() {
+            awk -v key="$1" -v value="$2" '
+              index($0, key "=") == 1 { if (!done) print key "=" value; done = 1; next }
+              { print }
+              END { if (!done) print key "=" value }
+            '
+          }
+          query="composeId=$(jq -rn --arg id "$DOKPLOY_COMPOSE_ID" '$id | @uri')"
+          newest_deployment() {
+            dokploy GET deployment.allByCompose "$query" |
+              jq -c 'map({deploymentId, status, createdAt}) | sort_by(.createdAt) | last // {}'
+          }
+          app_name=$(dokploy GET compose.one "$query" | jq -r '.appName')
+          [[ $app_name =~ ^[a-zA-Z0-9._-]+$ ]] || fail "compose.one returned no usable appName"
+          before=$(newest_deployment | jq -r '.deploymentId // ""')
+          # Read the env again (never echo it) and merge: every line stays, IMAGE_TAG goes back, the backup is skipped.
+          existing_env=$(dokploy GET environment.one "environmentId=$(jq -rn --arg id "$DOKPLOY_ENVIRONMENT_ID" '$id | @uri')" |
+            jq -r '.env // ""')
+          [ -n "$existing_env" ] || fail "the env of the $ENVIRONMENT environment came back empty; nothing was written"
+          merged_env=$(printf '%s\n' "$existing_env" | set_env_line IMAGE_TAG "$PREVIOUS_TAG" | set_env_line PREDEPLOY_BACKUP skip)
+          echo "Rolling back: IMAGE_TAG back to $PREVIOUS_TAG, branch back to ${PREVIOUS_BRANCH:-the current one}"
+          # On stdin, like the deploy step: the env holds the secrets. At the end of a pipe dokploy runs in a subshell, so
+          # its fail only ends that subshell: `|| exit 1` stops the step (no set -e here).
+          printf '%s' "$merged_env" | jq -Rs --arg id "$DOKPLOY_ENVIRONMENT_ID" '{environmentId: $id, env: .}' |
+            dokploy POST environment.update >/dev/null || exit 1
+          command="compose -p $app_name --env-file infra/.env -f infra/compose.dokploy.yml up -d --remove-orphans --wait"
+          if [ -n "${PREVIOUS_BRANCH:-}" ]; then
+            update=$(jq -n --arg id "$DOKPLOY_COMPOSE_ID" --arg command "$command" --arg branch "$PREVIOUS_BRANCH" \
+              '{composeId: $id, command: $command, branch: $branch, customGitBranch: $branch, autoDeploy: false}')
+          else
+            update=$(jq -n --arg id "$DOKPLOY_COMPOSE_ID" --arg command "$command" '{composeId: $id, command: $command, autoDeploy: false}')
+          fi
+          printf '%s' "$update" | dokploy POST compose.update >/dev/null || exit 1
+          jq -n --arg id "$DOKPLOY_COMPOSE_ID" --arg title "rollback to $PREVIOUS_TAG" '{composeId: $id, title: $title}' |
+            dokploy POST compose.deploy >/dev/null || exit 1
+          deadline=$((SECONDS + 15 * 60))
+          while :; do
+            deployment=$(newest_deployment)
+            id=$(jq -r '.deploymentId // ""' <<<"$deployment")
+            status=$(jq -r '.status // ""' <<<"$deployment")
+            if [ -n "$id" ] && [ "$id" != "$before" ]; then
+              case $status in
+                done) echo "Rollback: done"; break ;;
+                error | cancelled)
+                  fail "Dokploy rollback: $status. The site may be down: docs/go-live-build-once.md → \"Si un deploy falla\""
+                  ;;
+              esac
+            else
+              status=queued
+            fi
+            [ $SECONDS -lt $deadline ] || fail "the rollback deploy did not finish within 15 minutes"
+            echo "Rollback: $status"
+            sleep 10
+          done
+          echo "::error::Rolled back to $PREVIOUS_TAG ($PREVIOUS_BRANCH). This run still fails: the new version did not deploy cleanly."
+          exit 1
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          {
+            echo "### Deploy to $ENVIRONMENT: $RESULT"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Environment | $ENVIRONMENT |"
+            echo "| Version | \`$VERSION\` |"
+            echo "| Commit | \`$SHA\` |"
+            for service in $SERVICES; do
+              echo "| Image $service | \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tiendafy-$service:sha-$SHA\` |"
+            done
+          } >>"$GITHUB_STEP_SUMMARY"

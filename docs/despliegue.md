@@ -63,10 +63,12 @@ que sale a producción son exactamente los bytes que se probaron en staging.
 ### Refrescar staging con datos de producción
 
 ```bash
-./infra/refresh-staging.sh          # toma el último backup de prod
+STAGING_APP_NAME=<appName de staging> ./infra/refresh-staging.sh   # pg_dump de producción en el momento
 ```
 
-Restaura el backup en staging y le pasa `infra/sql/anonymize-staging.sql`, que
+Saca un `pg_dump` de producción en ese momento (a una carpeta 0700 del `$HOME`
+de quien lo corre, nunca a `/tmp`, borrada al salir), lo restaura en staging,
+corre el `migrate` de staging y le pasa `infra/sql/anonymize-staging.sql`, que
 reemplaza los datos de contacto por direcciones `@example.invalid` (y borra el
 teléfono, el DNI/CUIT y la dirección de ventas y checkouts), borra las
 credenciales de cobro y facturación y deja a los usuarios del panel **sin
@@ -344,12 +346,19 @@ de cada visitante y llegar a todo lo que escucha en `127.0.0.1`, esté o no en
 Docker. Los límites de memoria de cada `.env` evitan que staging deje sin RAM
 a producción.
 
-CI publica las imágenes en GHCR en cada push a `main`
-(`.github/workflows/docker-release.yml`). Los deploys automáticos están
-apagados mientras el repo no tenga las variables `STAGING_DOMAIN` /
-`PLATFORM_DOMAIN` (hoy no las tiene: producción se despliega a mano). Con
-ellas: staging automático y producción **con aprobación manual** (GitHub →
-Settings → Environments → production → Required reviewers).
+CI (`.github/workflows/ci.yml`, un solo workflow con backend, frontend, e2e,
+guardas e imágenes) publica en GHCR, en cada push a `main`, las imágenes
+`ghcr.io/alanshalem/tiendafy-{api,storefront,admin}:sha-<commit>` después de
+los tests y del escaneo de Trivy. El deploy (`.github/workflows/deploy.yml`)
+pasa por la API de Dokploy y no recompila nada en la VPS: **staging se
+despliega solo** con cada `main` verde, y **producción** con un tag `v*` cuyo
+commit tuvo CI verde (rollback: redesplegar el tag anterior). Mientras el repo
+no tenga las variables/secretos de Dokploy, el deploy hace skip limpio; el
+pase completo, con el compose de staging, el basic auth, el anonimizador y el
+cambio de producción, está en [go-live-build-once.md](./go-live-build-once.md).
+El `deploy.sh` de acá abajo sigue como plan B (lo corre un humano en la VPS):
+hasta el corte hace lo de siempre, y después ve que el compose ya es
+build-once y fija `IMAGE_TAG` por la API de Dokploy (ver su encabezado).
 
 **Deploy a mano** (las migraciones son un paso explícito, NO corren al boot):
 

@@ -1,0 +1,375 @@
+# ============================================================
+# Tiendafy — el stack para Dokploy (cliente VPS 31.97.166.27), build-once.
+#
+# Este archivo es la versión "no construye nada" de
+# infra/docker/docker-compose.stack.yml: las tres apps corren las imágenes que
+# CI construyó, escaneó y publicó en GHCR (ghcr.io/alanshalem/tiendafy-{api,
+# storefront,admin}:sha-<commit>). El deploy workflow (.github/workflows/
+# deploy.yml) escribe IMAGE_TAG y lo arranca con el command de
+# docs/go-live-build-once.md → "El compose de staging en Dokploy" (y, para
+# producción, → "El corte de producción"). Nada se recompila en la VPS.
+#
+# Un archivo, dos ambientes (como el stack.yml de siempre): lo único que cambia
+# es el Environment de Dokploy (las variables y el IMAGE_TAG). Que sea el mismo
+# compose es el punto: staging tiene que parecerse a producción.
+#
+# El borde (Caddy + nginx del host) NO está acá: vive en infra/edge y es uno
+# para todo el servidor. Cada servicio publica su puerto SOLO en ${BIND_IP}
+# (127.0.0.1, o 172.17.0.1 para el bridge de Dokploy) para que el borde lo
+# alcance por dominio. Los puertos salen del Environment (API_PORT, WEB_PORT,
+# ADMIN_PORT) y tienen que coincidir con infra/edge/sites/tiendafy.caddy.
+#
+# Zero data loss: pgdata18 y dpkeys son volúmenes EXTERNOS, con nombre por
+# variable (PGDATA_VOLUME / DPKEYS_VOLUME, obligatorias). Producción apunta a
+# los que YA existen (tiendafy-prod_pgdata18 y tiendafy-prod_dpkeys; con un
+# volumen común, `-p tiendafy-stack-bslykm` crearía uno nuevo y vacío);
+# staging, a los suyos. Si el nombre no existe, `up` frena; si existe pero
+# está vacío, frena pre-deploy-backup. Los backups van a BACKUP_DIR, un path
+# ABSOLUTO del host (producción: /srv/tiendafy/infra/docker/backups/prod):
+# el checkout de Dokploy se borra en cada deploy. Ver
+# docs/go-live-build-once.md → "El corte de producción".
+# ============================================================
+
+x-pg-image: &pgimage postgres:18-alpine
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: '10m'
+      max-file: '3'
+
+# Endurecimiento de los contenedores de la app: sin escalar privilegios, sin
+# ninguna capability de Linux y con el sistema de archivos de solo lectura; lo
+# que escribe va a un tmpfs o a un volumen declarado. La API y la tienda pisan
+# read_only (ver en cada una por qué). Migrate también: corre como la API.
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  read_only: true
+  pids_limit: 512
+
+# El dueño de los backups en el host (BACKUP_UID/BACKUP_GID; en la VPS, ubuntu
+# 1000), que los lee afuera (check-backup.sh, la copia offsite). BACKUP_DIR es
+# suya con 0700 y los archivos 0600: pg-backup se los devuelve con chown y
+# pre-deploy-backup ya corre como ese usuario.
+x-backup-user: &backupuser
+  user: '${BACKUP_UID:-1000}:${BACKUP_GID:-1000}'
+
+# La cadena de conexión que comparten la API y el one-shot migrate. La arma el
+# compose con la contraseña del Environment: se escribe una sola vez.
+x-connection-string: &connectionstring Host=postgres;Port=5432;Database=tiendafy;Username=tiendafy;Password=${POSTGRES_PASSWORD:?definir POSTGRES_PASSWORD en el Environment};Minimum Pool Size=${DB_MIN_POOL_SIZE:-5}
+
+# La config completa que el proceso de la imagen de la API necesita al arrancar
+# (el arranque valida todo). Migrate comparte este anchor para no derivar jamás.
+# Es la misma lista que infra/docker/docker-compose.stack.yml: no agregar una
+# variable acá sin agregarla también ahí (y viceversa).
+x-api-env: &api-env # Production también en staging: staging tiene que comportarse como producción.
+  ASPNETCORE_ENVIRONMENT: Production
+  ASPNETCORE_URLS: http://0.0.0.0:5080
+  # Lo que llega por el puerto publicado entra desde la red de Docker (rangos
+  # privados), y Caddy manda la IP real del visitante en X-Forwarded-For.
+  ForwardedHeaders__KnownNetworks__0: ${TRUSTED_PROXY_CIDR_0:-172.16.0.0/12}
+  ForwardedHeaders__KnownNetworks__1: ${TRUSTED_PROXY_CIDR_1:-192.168.0.0/16}
+  ForwardedHeaders__KnownNetworks__2: ${TRUSTED_PROXY_CIDR_2:-10.0.0.0/8}
+  ConnectionStrings__Default: *connectionstring
+  # DataProtection: SIN esta ruta la API no arranca (fail-fast). El volumen
+  # 'dpkeys' es CRÍTICO (ver docs/despliegue.md → Backups).
+  DataProtection__KeyPath: /keys
+  Tenancy__PlatformBaseDomain: ${STACK_DOMAIN:?definir STACK_DOMAIN en el Environment}
+  Tenancy__PrimaryStoreSubdomain: ${PRIMARY_STORE_SUBDOMAIN:-}
+  Email__From: ${EMAIL_FROM:-}
+  # Sin API key los emails se escriben en el log en vez de enviarse. Es el
+  # default de staging a propósito: nadie le manda un mail a un cliente real
+  # desde un ambiente de prueba.
+  Email__ResendApiKey: ${RESEND_API_KEY:-}
+  Email__WebhookSecret: ${EMAIL_WEBHOOK_SECRET:-}
+  MercadoPago__ClientId: ${MP_CLIENT_ID:-}
+  MercadoPago__ClientSecret: ${MP_CLIENT_SECRET:-}
+  MercadoPago__WebhookSecret: ${MP_WEBHOOK_SECRET:-}
+  MercadoPago__PublicApiBaseUrl: https://api.${STACK_DOMAIN}
+  MercadoPago__RedirectUri: https://api.${STACK_DOMAIN}/api/v1/payments/mercadopago/callback
+  MercadoPago__AdminReturnUrl: https://admin.${STACK_DOMAIN}/configuracion/medios-de-pago
+  PublicApiBaseUrl: https://api.${STACK_DOMAIN}
+  Admin__BaseUrl: https://admin.${STACK_DOMAIN}
+  Auth__RequireTwoFactorForAdmins: ${AUTH_REQUIRE_2FA_ADMINS:-true}
+  # Opcionales: vacías, sin captcha y sin "Entrar con Google".
+  Captcha__Turnstile__SiteKey: ${TURNSTILE_SITE_KEY:-}
+  Captcha__Turnstile__Secret: ${TURNSTILE_SECRET:-}
+  Authentication__Google__ClientId: ${GOOGLE_CLIENT_ID:-}
+  Authentication__Google__ClientSecret: ${GOOGLE_CLIENT_SECRET:-}
+  # Canal Mercado Libre (app de la plataforma). Vacío = canal apagado.
+  MercadoLibre__ClientId: ${MELI_CLIENT_ID:-}
+  MercadoLibre__ClientSecret: ${MELI_CLIENT_SECRET:-}
+  MercadoLibre__RedirectUri: https://api.${STACK_DOMAIN}/api/v1/meli/oauth/callback
+  MercadoLibre__AdminReturnUrl: https://admin.${STACK_DOMAIN}/configuracion/mercadolibre
+  MetaAds__AppId: ${META_APP_ID:-}
+  MetaAds__AppSecret: ${META_APP_SECRET:-}
+  MetaAds__RedirectUri: https://api.${STACK_DOMAIN}/api/v1/meta-ads/oauth/callback
+  MetaAds__AdminReturnUrl: https://admin.${STACK_DOMAIN}/estadisticas/rentabilidad
+  Social__Meta__AppId: ${SOCIAL_META_APP_ID:-}
+  Social__Meta__AppSecret: ${SOCIAL_META_APP_SECRET:-}
+  Social__Meta__RedirectUri: https://api.${STACK_DOMAIN}/api/v1/social/oauth/callback/meta
+  Social__X__ClientId: ${SOCIAL_X_CLIENT_ID:-}
+  Social__X__ClientSecret: ${SOCIAL_X_CLIENT_SECRET:-}
+  Social__X__RedirectUri: https://api.${STACK_DOMAIN}/api/v1/social/oauth/callback/x
+  Social__AdminReturnUrl: https://admin.${STACK_DOMAIN}/redes
+  # Imágenes: cada ambiente con su bucket.
+  Media__Endpoint: ${MEDIA_ENDPOINT:?definir MEDIA_ENDPOINT en el Environment}
+  Media__PublicBaseUrl: ${MEDIA_PUBLIC_BASE_URL:?definir MEDIA_PUBLIC_BASE_URL en el Environment}
+  Media__AccessKey: ${MEDIA_ACCESS_KEY:?definir MEDIA_ACCESS_KEY en el Environment}
+  Media__SecretKey: ${MEDIA_SECRET_KEY:?definir MEDIA_SECRET_KEY en el Environment}
+  Media__Bucket: ${MEDIA_BUCKET:-tiendafy-media}
+  Media__PrivateBucket: ${MEDIA_PRIVATE_BUCKET:-tiendafy-private}
+  Media__Region: ${MEDIA_REGION:-auto}
+  Media__BucketInPublicUrl: ${MEDIA_BUCKET_IN_PUBLIC_URL:-false}
+  Media__EnsureBucketOnStartup: ${MEDIA_ENSURE_BUCKET:-false}
+  # Aviso al storefront por la red interna (nombre del servicio).
+  Storefront__RevalidateUrl: http://storefront:3000/internal/revalidate
+  Storefront__RevalidateSecret: ${REVALIDATE_SECRET:-}
+  Sentry__Dsn: ${SENTRY_DSN_BACKEND:-}
+  Sentry__Environment: ${APP_ENV}
+  Workers__Enabled: ${WORKERS_ENABLED:-true}
+  # Palanca de emergencia: apaga la IA de todas las tiendas.
+  Ai__Disabled: ${AI_DISABLED:-false}
+  # Migraciones como PASO DE DEPLOY (el one-shot migrate), no al boot.
+  Database__MigrateOnStartup: 'false'
+
+services:
+  postgres:
+    image: *pgimage
+    restart: unless-stopped
+    <<: *logging
+    # Cada ambiente tiene su base y su volumen. Compartir una instancia entre
+    # staging y producción ahorra memoria y cuesta caro el día que una
+    # migración de staging bloquea una tabla de producción.
+    environment:
+      POSTGRES_DB: tiendafy
+      POSTGRES_USER: tiendafy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definir POSTGRES_PASSWORD en el Environment}
+    volumes:
+      # Un volumen por major (pgdata<major>). Cambiar de major es un paso
+      # aparte (infra/pg-upgrade.sh). Producción reusa ESTE volumen: ver el
+      # encabezado ("Zero data loss").
+      - pgdata18:/var/lib/postgresql
+    mem_limit: ${PG_MEM_LIMIT:-1g}
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U tiendafy -d tiendafy']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backup diario de la base Y del keyring de DataProtection (retención 14
+  # días; ver infra/docker/backup.sh). En staging se puede apagar con
+  # BACKUP_REPLICAS=0: sus datos son descartables por definición.
+  pg-backup:
+    image: *pgimage
+    restart: unless-stopped
+    <<: [*logging, *hardening]
+    cap_add:
+      - DAC_OVERRIDE
+      - CHOWN
+    tmpfs:
+      - /tmp
+    deploy:
+      replicas: ${BACKUP_REPLICAS:-1}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?definir POSTGRES_PASSWORD en el Environment}
+      BACKUP_UID: ${BACKUP_UID:-1000}
+      BACKUP_GID: ${BACKUP_GID:-1000}
+    volumes:
+      - '${BACKUP_DIR:?definir BACKUP_DIR en el Environment (producción: /srv/tiendafy/infra/docker/backups/prod)}:/backups'
+      - ./docker/backup.sh:/usr/local/bin/tiendafy-backup.sh:ro
+      - dpkeys:/keys:ro
+    entrypoint: ['sh', '/usr/local/bin/tiendafy-backup.sh']
+
+  # Copia de los backups FUERA del servidor (rclone crypt). Apagado hasta
+  # configurarlo (OFFSITE_REPLICAS=1 y las variables OFFSITE_*).
+  backup-offsite:
+    image: rclone/rclone:1.75
+    restart: unless-stopped
+    <<: [*logging, *hardening, *backupuser]
+    tmpfs:
+      - /tmp
+    deploy:
+      replicas: ${OFFSITE_REPLICAS:-0}
+    mem_limit: 128m
+    environment:
+      HOME: /tmp
+      RCLONE_CONFIG_DESTINO_TYPE: s3
+      RCLONE_CONFIG_DESTINO_PROVIDER: ${OFFSITE_PROVIDER:-Cloudflare}
+      RCLONE_CONFIG_DESTINO_ENDPOINT: ${OFFSITE_ENDPOINT:-}
+      RCLONE_CONFIG_DESTINO_ACCESS_KEY_ID: ${OFFSITE_ACCESS_KEY:-}
+      RCLONE_CONFIG_DESTINO_SECRET_ACCESS_KEY: ${OFFSITE_SECRET_KEY:-}
+      RCLONE_CONFIG_DESTINO_NO_CHECK_BUCKET: 'true'
+      RCLONE_CONFIG_CIFRADO_TYPE: crypt
+      RCLONE_CONFIG_CIFRADO_REMOTE: destino:${OFFSITE_BUCKET:-tiendafy-backups}/${APP_ENV}
+      RCLONE_CONFIG_CIFRADO_PASSWORD: ${OFFSITE_CRYPT_PASSWORD:-}
+    volumes:
+      - ${BACKUP_DIR}:/backups:ro
+    entrypoint: >
+      sh -c 'while true; do
+        rclone copy /backups cifrado: --include "tiendafy-*.dump" --include "dpkeys-*.tgz" --log-level NOTICE;
+        rclone delete cifrado: --min-age 60d --log-level NOTICE;
+        sleep 21600;
+      done'
+
+  # One-shot, en cada deploy: copia la base ANTES de migrar. Si el dump no se
+  # puede hacer (o no se puede leer entero), o si el keyring o la base están
+  # vacíos (el volumen no es el de los datos), sale != 0 y migrate y la API no
+  # arrancan. Es el paso que antes hacía deploy.sh.
+  #
+  # Ojo: `up` recrea los contenedores ANTES de arrancarlos en orden, así que
+  # si este paso falla la API vieja ya se fue y la nueva queda en `created`
+  # (el sitio cae). Compose no tiene forma de evitarlo; por eso el deploy
+  # workflow, ante cualquier falla, vuelve al IMAGE_TAG anterior con
+  # PREDEPLOY_BACKUP=skip (ver infra/docker/predeploy-backup.sh y
+  # docs/go-live-build-once.md → "Si un deploy falla").
+  pre-deploy-backup:
+    image: *pgimage
+    <<: *logging
+    restart: 'no'
+    # Corre como el dueño de los backups (BACKUP_UID), no como root: la carpeta
+    # de backups es 0700 de ese usuario y, con cap_drop: ALL, root no la puede
+    # escribir. El dump sale a /backups (bind mount, no lo frena read_only).
+    user: '${BACKUP_UID:-1000}:${BACKUP_GID:-1000}'
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    pids_limit: 256
+    tmpfs:
+      - /tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?definir POSTGRES_PASSWORD en el Environment}
+      # true SOLO para el primer deploy de un staging nuevo (base y keyring vacíos).
+      ALLOW_EMPTY_DATA: ${ALLOW_EMPTY_DATA:-false}
+      # skip lo escribe el rollback del deploy workflow; cada deploy lo vuelve a run.
+      PREDEPLOY_BACKUP: ${PREDEPLOY_BACKUP:-run}
+    volumes:
+      - ${BACKUP_DIR}:/backups
+      - ./docker/predeploy-backup.sh:/usr/local/bin/tiendafy-predeploy-backup.sh:ro
+      # Solo para ver que el keyring no está vacío (los archivos son 0600 de la API).
+      - dpkeys:/keys:ro
+    entrypoint: ['sh', '/usr/local/bin/tiendafy-predeploy-backup.sh']
+
+  # One-shot, en cada deploy (idempotente): aplica las migraciones con la
+  # imagen NUEVA antes de recambiar los contenedores (el mismo orden de
+  # siempre: copia → migración → up). Si una migración falla, sale != 0 y el
+  # deploy frena antes de que la API o la tienda arranquen contra un esquema
+  # a medias.
+  migrate:
+    image: ghcr.io/alanshalem/tiendafy-api:${IMAGE_TAG:?definir IMAGE_TAG en el Environment (el deploy workflow lo escribe)}
+    <<: [*logging, *hardening]
+    restart: 'no'
+    pull_policy: missing
+    # Como la API (que no es de solo lectura): el runtime .NET escribe en /tmp.
+    read_only: false
+    mem_limit: ${API_MEM_LIMIT:-1g}
+    environment: *api-env
+    volumes:
+      - dpkeys:/keys
+    command: ['dotnet', 'Api.dll', 'migrate']
+    depends_on:
+      postgres:
+        condition: service_healthy
+      pre-deploy-backup:
+        condition: service_completed_successfully
+
+  api:
+    image: ghcr.io/alanshalem/tiendafy-api:${IMAGE_TAG:?definir IMAGE_TAG en el Environment (el deploy workflow lo escribe)}
+    restart: unless-stopped
+    <<: [*logging, *hardening]
+    pull_policy: missing
+    # La API NO va de solo lectura y su /tmp es el disco del contenedor: la
+    # importación de fotos extrae el ZIP en /tmp (hasta 2 GB), Kestrel guarda
+    # los multipart grandes y QuestPDF/Skia escriben su caché de fuentes. Un
+    # tmpfs vive en memoria y una subida grande mataría la API por OOM.
+    read_only: false
+    mem_limit: ${API_MEM_LIMIT:-1g}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - '${BIND_IP:-127.0.0.1}:${API_PORT:-5080}:5080'
+    environment: *api-env
+    volumes:
+      - dpkeys:/keys
+
+  storefront:
+    image: ghcr.io/alanshalem/tiendafy-storefront:${IMAGE_TAG:?definir IMAGE_TAG en el Environment (el deploy workflow lo escribe)}
+    restart: unless-stopped
+    <<: [*logging, *hardening]
+    pull_policy: missing
+    # La tienda NO va de solo lectura: Next escribe su caché (.next/cache) en
+    # runtime y crece con el catálogo. En el disco del contenedor se vacía en
+    # cada deploy (contenedor nuevo).
+    read_only: false
+    tmpfs:
+      - /tmp
+    mem_limit: ${WEB_MEM_LIMIT:-768m}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - '${BIND_IP:-127.0.0.1}:${WEB_PORT:-3000}:3000'
+    environment:
+      NODE_ENV: production
+      APP_ENV: ${APP_ENV}
+      # Server-side: la API por la red interna, sin salir a internet.
+      API_URL: http://api:5080
+      PLATFORM_BASE_DOMAIN: ${STACK_DOMAIN}
+      PRIMARY_STORE_SUBDOMAIN: ${PRIMARY_STORE_SUBDOMAIN:-}
+      # Config que el servidor le pasa al navegador en cada request. Sin el
+      # prefijo NEXT_PUBLIC_ a propósito: esas Next las hornearía al compilar.
+      PUBLIC_API_URL: https://api.${STACK_DOMAIN}
+      PUBLIC_ADMIN_ORIGIN: https://admin.${STACK_DOMAIN}
+      PUBLIC_SENTRY_DSN: ${SENTRY_DSN_STOREFRONT:-}
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
+
+  admin:
+    image: ghcr.io/alanshalem/tiendafy-admin:${IMAGE_TAG:?definir IMAGE_TAG en el Environment (el deploy workflow lo escribe)}
+    restart: unless-stopped
+    <<: [*logging, *hardening]
+    pull_policy: missing
+    # nginx guarda su pid y sus temporales en /tmp; docker-config.sh escribe
+    # ahí config.js y la CSP de runtime.
+    tmpfs:
+      - /tmp
+    mem_limit: ${ADMIN_MEM_LIMIT:-128m}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - '${BIND_IP:-127.0.0.1}:${ADMIN_PORT:-8090}:8080'
+    environment:
+      APP_ENV: ${APP_ENV}
+      VITE_API_URL: https://api.${STACK_DOMAIN}
+      VITE_STOREFRONT_ORIGIN: https://{sub}.${STACK_DOMAIN}
+      VITE_PRIMARY_STORE_SUBDOMAIN: ${PRIMARY_STORE_SUBDOMAIN:-}
+      VITE_SENTRY_DSN: ${SENTRY_DSN_ADMIN:-}
+      VITE_BRAND_NAME: ${BRAND_NAME:-}
+
+volumes:
+  # Externos, con nombre por variable: producción y staging usan SUS volúmenes,
+  # que ya existen. Nunca un volumen nuevo vacío (ver encabezado).
+  pgdata18:
+    external: true
+    name: '${PGDATA_VOLUME:?definir PGDATA_VOLUME en el Environment (producción: tiendafy-prod_pgdata18)}'
+  dpkeys:
+    external: true
+    name: '${DPKEYS_VOLUME:?definir DPKEYS_VOLUME en el Environment (producción: tiendafy-prod_dpkeys)}'

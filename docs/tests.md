@@ -22,6 +22,7 @@ navegador donde hace falta) y tener un solo lugar para cada pieza compartida.
 | Accesibilidad (navegador) | axe en Chromium, contraste de color incluido | `e2e/tests/accesibilidad.spec.ts` | (e2e) | (dentro del E2E) |
 | Carga y protección | Usuarios virtuales recorriendo la tienda (p50/p95/p99); el rate limit corta el abuso con 429 | `scripts/load-test.mjs` | `pnpm test:load` / `pnpm test:load -- --mode protection` | No |
 | Scripts de deploy | Los frenos de `deploy.sh`: que staging no use los buckets de producción (comillas, CRLF, comentarios, variable del shell) y que no quede ningún valor de relleno del `.env` de ejemplo | `infra/tests/*.test.sh` | `bash infra/tests/deploy-buckets.test.sh`, `bash infra/tests/deploy-placeholders.test.sh` | No |
+| Deploy build-once | El compose de Dokploy resuelto, la copia previa, los pasos de `deploy.yml` (merge del env, rollback, health check), `deploy.sh`, `refresh-staging.sh` y el anonimizador contra el esquema | `infra/tests/*.test.sh` | `pnpm test:infra` (y `ANONYMIZE_SCHEMA_SQL=schema.sql bash infra/tests/anonymize-db.test.sh` con el esquema de producción) | Sí (job `guards`) |
 
 ## Qué necesita cada suite
 
@@ -81,8 +82,8 @@ Cada worker carga el panel o la tienda enteros en jsdom: con el default
 
 | Alcance | Piso | Dónde se exige |
 | --- | --- | --- |
-| Backend total (unit + integración, unidos por archivo y línea) | 93 % | `backend-ci.yml` → `python tools/coverage.py test-results --min 93` |
-| Backend, dominio (`*.Core` + SharedKernel, solo unit) | 60 % | `backend-ci.yml` |
+| Backend total (unit + integración, unidos por archivo y línea) | 93 % | `ci.yml` → `python tools/coverage.py test-results --min 93` |
+| Backend, dominio (`*.Core` + SharedKernel, solo unit) | 60 % | `ci.yml` |
 | Panel (`admin/src` + `shared/types` + `shared/ui`) | 92 % de líneas | `admin/vitest.config.ts` |
 | Tienda (`storefront/src`) | 96 % de líneas | `storefront/vitest.config.ts` |
 
@@ -191,12 +192,14 @@ que alimenta el sorteo lleva `OrderBy`). Por eso, en los tests:
 
 | Workflow | Cuándo | Qué hace |
 | --- | --- | --- |
-| `backend-ci.yml` | Push a `main` y PR que tocan `backend/` o `.editorconfig` | Build Release con `-warnaserror`, `dotnet format --verify-no-changes`, unitarios e integración (Postgres 18 como servicio), pisos de cobertura |
-| `frontend-ci.yml` | Push a `main` y PR que tocan frontends, `shared/`, `e2e/`, `test-fixtures/`, `.editorconfig` o la config de pnpm/Node | `pnpm format:check`, `pnpm -r run type-check`, ESLint de panel y tienda, builds de producción, vitest con cobertura |
-| `e2e.yml` | Push a `main` y PR que tocan backend o frontends | API en Development + builds de producción de tienda y panel sobre una base vacía (`E2E_SEED=1`, tienda `e2etienda`), Playwright |
+| `ci.yml` (job `backend`) | Push a `main` y PR | Build Release con `-warnaserror`, `dotnet format --verify-no-changes`, unitarios e integración (Postgres 18 como servicio), pisos de cobertura |
+| `ci.yml` (job `frontend`) | Push a `main` y PR | `pnpm format:check`, `pnpm -r run type-check`, ESLint de panel y tienda, builds de producción, vitest con cobertura |
+| `ci.yml` (job `e2e`) | Push a `main` y PR | API en Development + builds de producción de tienda y panel sobre una base vacía (`E2E_SEED=1`, tienda `e2etienda`), Playwright |
+| `ci.yml` (job `images`) | Push a `main` (publica) y PR (solo build + Trivy) | Imágenes de API, tienda y panel a GHCR `ghcr.io/alanshalem/tiendafy-{api,storefront,admin}:sha-<commit>` después de los tests y del escaneo Trivy |
+| `ci.yml` (job `guards`) | Push a `main` y PR | Las guardas de `infra/tests/*.test.sh` con `node scripts/test-infra.mjs` (corta en la primera roja): compose de Dokploy resuelto, copia previa al deploy, pasos de `deploy.yml` y `deploy.sh` con una API de Dokploy falsa, `refresh-staging.sh`, anonimizador, runner. Detalle en [go-live-build-once.md](./go-live-build-once.md) → "Qué fijan las guardas" |
+| `deploy.yml` | `workflow_run` de CI en `main` (staging) y tags `v*` (producción) | Despliega por la API de Dokploy las imágenes del commit; verifica `/health` con reintentos y, si falla, vuelve el `IMAGE_TAG` anterior |
 | `codeql.yml` | Push a `main`, PR a `main` y los lunes | CodeQL JS/TS y C#. Los hallazgos se suben a la pestaña Security del repo y el SARIF se evalúa en el workflow: un hallazgo `error` rompe el build, un `warning` se anota |
 | `gitleaks.yml` | Push a `main` y PR | Secretos en los commits del push o del PR. `.gitleaks.toml` usa las reglas por defecto y solo exime las claves de prueba `sk-test-…` y los purposes de DataProtection |
-| `docker-release.yml` | Push a `main` y tags `v*` | Imágenes de API, tienda y panel a GHCR (tag `sha-XXXXXXX`, `GIT_SHA` adentro); deploy a staging si existe la variable `STAGING_DOMAIN` y a producción con aprobación si existe `PLATFORM_DOMAIN` |
 
 CodeQL y gitleaks se saltean en los PR de Dependabot (token de solo lectura) y
 corren igual al mergear. Dependabot (`.github/dependabot.yml`) agrupa semanal
@@ -205,7 +208,7 @@ recientes; los majors del stack de Vite/Vitest, TypeScript, ESLint,
 `@types/node` y `react-router-dom` se hacen a mano. También vigila la imagen
 de Caddy (`infra/edge`) y las de los compose de `infra/docker`, salvo el major
 de Postgres, que se sube a mano con `infra/pg-upgrade.sh` (y junto con él el
-`postgres:18-alpine` de `backend-ci.yml` y `e2e.yml`, que Dependabot no ve).
+`postgres:18-alpine` de los jobs `backend` y `e2e` de `ci.yml`, que Dependabot no ve).
 
 ## Números de referencia (carga)
 

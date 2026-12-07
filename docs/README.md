@@ -37,6 +37,7 @@ viejos, con un bloque de estado arriba.
 | Documento | Qué tiene |
 |---|---|
 | [despliegue.md](./despliegue.md) | Desplegar, volver atrás, backups, restaurar, cambiar de versión de Postgres, seguridad |
+| [go-live-build-once.md](./go-live-build-once.md) | El pase a build-once (GHCR + Dokploy): paquetes públicos, compose de staging, DNS, basic auth, variables de GitHub, anonimizador y rollback |
 | [publicar-en-la-vps.md](./publicar-en-la-vps.md) | La puesta en marcha en la VPS compartida, paso a paso, con su estado |
 
 ## Marca

@@ -55,6 +55,14 @@ Implementado y en uso en producción. Pendiente: staging todavía no existe en e
 servidor (`docker-release.yml` lo saltea mientras no esté la variable
 `STAGING_DOMAIN`, y el sitio de Caddy deja anotado cómo sumarlo).
 
+## Estado (07-dic-2026)
+
+La decisión sigue firme; cambió el mecanismo. El build-once consolidó los
+workflows en `ci.yml` (construye y publica `sha-<commit>` después de los tests
+y de Trivy) y `deploy.yml` (despliega por la API de Dokploy: staging con cada
+`main` verde, producción con un tag `v*`), y el compose de Dokploy es
+`infra/compose.dokploy.yml`. Ver [go-live-build-once.md](../go-live-build-once.md).
+
 ## Related ADRs
 
 - [0002](./0002-next-y-vite.md) — Por qué dos frontends

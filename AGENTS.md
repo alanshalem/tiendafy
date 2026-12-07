@@ -34,7 +34,7 @@ comprador no usan jerga técnica.
 ```bash
 pnpm verify              # lo que corre CI menos el e2e, en fases que no agotan la RAM
 pnpm verify --front      # panel, tienda y tipos
-pnpm verify --back       # build con -warnaserror, dotnet format, unit e integración
+pnpm verify --back       # build con -warnaserror, dotnet format, unit, integración y guardas de infra
 ```
 
 - Los tests de integración usan el Postgres de dev (`localhost:5432`); para no
@@ -109,7 +109,10 @@ pnpm verify --back       # build con -warnaserror, dotnet format, unit e integra
 - Nunca commitear `.env*` ni credenciales. Las del seed de desarrollo están en
   `docs/usuarios-de-prueba.md` y solo sirven en local.
 - El deploy es a mano, en el servidor: `./infra/deploy.sh prod sha-XXXXXXX`
-  (ver [docs/despliegue.md](docs/despliegue.md)). En producción las migraciones
+  (ver [docs/despliegue.md](docs/despliegue.md)). El pase a build-once (CI
+  publica, `deploy.yml` despliega por la API de Dokploy) está escrito en
+  [docs/go-live-build-once.md](docs/go-live-build-once.md); hasta el corte,
+  manda `deploy.sh`. En producción las migraciones
   son un paso del deploy, no corren al arrancar (en dev, sí).
 - Un cambio que vuelve falso un documento lo actualiza en el mismo commit;
   nombres y cómo renombrar un doc, en [docs/README.md](docs/README.md#cómo-mantener-esto).

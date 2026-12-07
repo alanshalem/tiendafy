@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test';
  * storefront :3000 (tiendas en *.localhost:3000). Los tests son auto-contenidos:
  * registran su propio merchant/tienda/producto con sufijos únicos.
  *
- * En CI (.github/workflows/e2e.yml) corre contra builds de producción y una
+ * En CI (job e2e de .github/workflows/ci.yml) corre contra builds de producción y una
  * base vacía que siembra tests/seed.setup.ts (E2E_SEED=1). Para otro stack:
  * E2E_API_URL, E2E_ADMIN_URL, E2E_STORE_DOMAIN y E2E_STORE.
  */

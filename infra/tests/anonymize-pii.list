@@ -1,0 +1,131 @@
+# Qué hace el anonimizador (infra/sql/anonymize-staging.sql) con cada columna
+# que PARECE personal. Lo leen las guardas infra/tests/anonymize-pii.test.sh
+# (contra el esquema) y infra/tests/anonymize-db.test.sh (contra una base de
+# verdad). Toda columna del esquema cuyo nombre parece personal (nombre, email,
+# teléfono, documento, dirección, notas, tokens…) tiene que estar acá en una de
+# tres formas; una columna nueva sin clasificar deja la guarda en rojo:
+#
+#   update <tabla>: <col> <col>…   el SQL la reemplaza por un valor falso o NULL
+#   delete <tabla>                 el SQL borra la tabla entera
+#   keep <tabla>.<col|*>           no es de un comprador ni de un tercero (con el motivo)
+#
+# Sumar un campo personal al dominio = sumarlo acá Y al SQL.
+
+# --- Compradores, clientes y terceros --------------------------------------------
+update customers: name email phone address notes password_hash google_subject
+update customer_addresses: label name last_name phone doc_number street street_number apartment city province postal_code
+update orders: buyer_name buyer_email buyer_phone doc_number shipping_address notes review_note tracking cancel_reason
+update checkout_sessions: buyer_name buyer_last_name email phone doc_number shipping_address notes
+update fiscal_documents: doc_tipo doc_nro request_payload response_payload
+update quotes: customer_name customer_email notes rejection_reason
+update contact_messages: name email body
+update support_conversations: customer_email
+update support_messages: author_name body attachment_key attachment_name
+update inbox_replies: author_name body
+update inbox_thread_states: title
+update meli_orders: buyer_nickname
+update receipts: party_name notes void_reason
+update suppliers: name tax_id email phone address notes
+update purchase_orders: supplier_name supplier_tax_id notes
+update payway_payment_attempts: card_bin card_last_four
+update andreani_shipments: tracking_number all_tracking_numbers label_url
+update zipnova_shipments: carrier_tracking_id tracking_url
+update shipment_claims: note
+update newsletter_subscribers: email confirm_token_hash
+update campaign_recipients: email
+update stock_alert_subscriptions: email
+update product_reviews: author_name buyer_email
+update users: password_hash security_stamp phone_number
+# Píxeles de analítica y ads: apagados y sin IDs (no disparar conversiones de producción).
+update tracking_settings: enabled ga4id google_ads_id meta_pixel_id clarity_id
+
+# --- Credenciales, sesiones, colas y sobreescrituras: la tabla entera -------------
+delete mp_connections
+delete payway_connections
+delete meli_connections
+delete meta_ads_connections
+delete social_accounts
+delete whatsapp_connections
+delete fiscal_certificates
+delete fiscal_access_tokens
+delete correo_argentino_configs
+delete andreani_configs
+delete zipnova_configs
+delete ai_provider_credentials
+delete platform_settings
+delete customer_sessions
+delete customer_tokens
+delete user_logins
+delete user_tokens
+delete payment_webhook_events
+delete fiscal_emission_jobs
+delete meli_notifications
+delete notification_events
+delete email_suppressions
+
+# --- No son datos de un comprador ni de un tercero --------------------------------
+keep ai_catalog_job_items.*          propuestas de la IA sobre el catálogo
+keep ai_usage.*                      conteo de tokens de la IA (números)
+keep andreani_shipments.branch_name  sucursal del correo
+keep audit_events.*                  acciones del equipo del comercio
+keep categories.*                    catálogo
+keep checkout_items.*                productos del carrito
+keep checkout_sessions.recovery_email_sent_at_utc  fecha
+keep checkout_sessions.shipping_method_name        método de envío de la tienda
+keep checkout_settings.*             configuración de la tienda
+keep customer_favorites.*            ids
+keep customer_addresses.customer_id  id
+keep customers.email_verified        booleano
+keep email_campaigns.*               campañas que escribe el comercio
+keep email_templates.*               plantillas del comercio
+keep financial_accounts.*            cuentas del comercio
+keep fiscal_configs.*                datos fiscales del comercio (públicos en cada factura)
+keep fiscal_documents.buyer_notified_at_utc  fecha
+keep fiscal_documents.idempotency_key        clave técnica
+keep fiscal_points_of_sale.*         del comercio
+keep ledger_entries.*                asientos (montos y referencias a comprobantes)
+keep meli_item_links.*               publicaciones del comercio
+keep meli_orders.buyer_id            id numérico de Mercado Libre, sin el apodo no identifica
+keep meli_orders.credit_note_issued  booleano
+keep meli_orders.fiscal_document_id  id
+keep meli_product_attributes.*       catálogo
+keep meli_product_categories.*       catálogo
+keep order_items.*                   productos de la venta
+keep newsletter_subscribers.confirm_token_expires_at_utc  fecha
+keep orders.review_note_at_utc       fecha
+keep orders.shipping_method_name     método de envío de la tienda
+keep pages.*                         páginas públicas de la tienda
+keep payment_options.*               datos de cobro del comercio (los ve cualquier comprador)
+keep payment_refunds.*               motivo y quién del equipo
+keep payway_payment_attempts.card_brand          marca de la tarjeta
+keep payway_payment_attempts.decline_description motivo del rechazo
+keep price_lists.*                   del comercio
+keep product_images.*                catálogo
+keep product_options.*               catálogo
+keep product_reviews.body            reseña pública por diseño
+keep product_reviews.title           reseña pública por diseño
+keep product_reviews.product_name    catálogo
+keep product_reviews.variant_label   catálogo
+keep products.*                      catálogo
+keep purchase_expenses.*             gastos del comercio
+keep purchase_order_items.*          productos comprados
+keep quote_items.*                   productos presupuestados
+keep quotes.customer_id              id
+keep review_votes.*                  votos anónimos (huella)
+keep roles.*                         roles del equipo
+keep shipping_methods.*              métodos de envío de la tienda
+keep social_post_targets.*           publicaciones del comercio
+keep social_posts.*                  publicaciones del comercio
+keep spec_definitions.*              catálogo
+keep stock_alert_states.*            estado del aviso
+keep stock_movements.*               motivos de stock
+keep store_legal_info.*              datos legales del comercio (públicos)
+keep support_conversations.customer_id          id
+keep support_conversations.last_message_at_utc  fecha
+keep support_conversations.unread_for_customer  contador
+keep support_messages.attachment_content_type   tipo de archivo
+keep inbox_thread_states.assigned_user_name     miembro del equipo
+keep tenants.*                       la tienda
+keep users.*                         el equipo conserva email y nombre para entrar (ver el SQL)
+keep whatsapp_templates.*            plantillas del comercio
+keep zipnova_shipments.carrier_name  empresa de correo

@@ -294,8 +294,9 @@ nano .env
 
 ### 2.6 Levantar Tiendafy (todavía no es público)
 
-Buscá el tag de la última versión: en GitHub → **Actions → docker-release** →
-la última corrida verde de `main` → el commit (7 caracteres). O en el servidor:
+Buscá el tag de la última versión: en GitHub → **Actions → CI** → la última
+corrida verde de `main` → el commit (o `gh run list --workflow CI --branch main
+--status success --limit 1 --json headSha -q '.[0].headSha'`). O en el servidor:
 
 ```bash
 cd /srv/tiendafy
@@ -448,38 +449,14 @@ No borres `/etc/letsencrypt`: es lo que usa la vuelta atrás.
 ## Parte 5 — Deploy automático (cuando quieras)
 
 Hasta acá, cada versión nueva se despliega a mano con
-`./infra/deploy.sh prod sha-XXXXXXX`. Para que GitHub lo haga solo, **con tu
-aprobación** en cada salida a producción:
-
-1. **Primero la aprobación**: GitHub → repo **tiendafy → Settings →
-   Environments → production → Required reviewers** → vos → *Save protection
-   rules*. Va antes que todo lo demás: en cuanto exista la variable
-   `PLATFORM_DOMAIN` (paso 3), cada push a `main` intenta desplegar, y sin
-   este paso lo haría sin preguntarte.
-
-2. Una llave para que GitHub entre como `deploy`. En **tu PC**:
-
-   ```bash
-   ssh-keygen -t ed25519 -C "github actions → vps" -f tiendafy-actions -N ""
-   ```
-
-   Agregá el contenido de `tiendafy-actions.pub` al final de
-   `/home/deploy/.ssh/authorized_keys` en el servidor.
-
-3. GitHub → repo **tiendafy → Settings → Secrets and variables → Actions**:
-   - *Secrets*:
-     - `DEPLOY_HOST` = `31.97.166.27`
-     - `DEPLOY_USER` = `deploy`
-     - `DEPLOY_SSH_KEY` = el contenido del archivo privado `tiendafy-actions`
-   - *Variables*:
-     - `PLATFORM_DOMAIN` = `puenteoriente.com.ar`
-     - `DEPLOY_PATH` = `/srv/tiendafy`
-4. Borrá el archivo privado `tiendafy-actions` de tu PC: ya está en GitHub.
-
-Desde ahí, cada push a `main` arma las imágenes, espera tu aprobación y
-despliega. Mientras no exista la variable `STAGING_DOMAIN`, staging se saltea
-solo; y mientras no exista `PLATFORM_DOMAIN`, producción también (GitHub solo
-arma las imágenes).
+`./infra/deploy.sh prod sha-XXXXXXX`. El despliegue automático pasó al modelo
+**build-once** (GHCR + Dokploy, por la API y no por SSH): staging con cada
+`main` verde y producción con un tag `v*`, con rollback automático. El pase
+completo —paquetes públicos, compose de staging, DNS, basic auth, variables y
+secretos de GitHub, anonimizador y el cambio de producción— está en
+[go-live-build-once.md](./go-live-build-once.md). Los pasos de SSH de más abajo
+quedaron como histórico del primer armado; `./infra/deploy.sh` sigue como plan
+B a mano.
 
 Dos cosas que el deploy automático no resuelve solo:
 

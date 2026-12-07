@@ -1,0 +1,431 @@
+# CI. `pnpm verify` (scripts/verify.mjs) corre los mismos pasos en local, en
+# fases que no agotan la RAM. Un solo workflow (y no cuatro como antes) para
+# que deploy.yml tenga UNA señal de "todo verde": staging se despliega cuando
+# ESTA corrida completa (backend + frontend + e2e + guards + imágenes) quedó
+# verde en un push a main, y producción con un tag v* cuyo commit la tuvo.
+# Cada action está fijada por SHA (la versión va en el comentario; Dependabot
+# propone updates) y ningún checkout guarda el token en .git/config.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+  # A mano desde Actions, para re-verificar main sin tener que tocar código.
+  workflow_dispatch:
+
+# Solo lectura por defecto; el job de imágenes pide packages: write.
+permissions:
+  contents: read
+
+# Un push nuevo al mismo PR deja sin sentido la corrida anterior. En main cada
+# commit tiene su propio grupo (el sha): ninguno se cancela, porque deploy.yml
+# espera a que ESTE workflow termine en verde.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+
+    # Postgres para los tests de integración (aislamiento multi-tenant).
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: tiendafy
+          POSTGRES_PASSWORD: tiendafy
+          POSTGRES_DB: tiendafy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tiendafy"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore backend.slnx
+
+      - name: Build (warnings as errors)
+        run: dotnet build backend.slnx --no-restore --configuration Release -warnaserror
+
+      - name: Format check (dotnet format)
+        run: dotnet format backend.slnx --no-restore --verify-no-changes
+
+      # Separados: la cobertura del ratchet se mide SOLO sobre los unit tests.
+      - name: Tests unitarios (con cobertura)
+        run: dotnet test tests/UnitTests --no-build --configuration Release --logger "trx" --collect:"XPlat Code Coverage" --results-directory ./test-results/unit
+
+      - name: Tests de integración (flujos, contratos, smoke de la API, performance)
+        run: dotnet test tests/IntegrationTests --no-build --configuration Release --logger "trx" --collect:"XPlat Code Coverage" --results-directory ./test-results/integration
+
+      # Ratchet de cobertura del DOMINIO (asambleas *.Core + SharedKernel): piso 60.
+      - name: Cobertura de dominio >= 60%
+        shell: python
+        run: |
+          import glob, xml.etree.ElementTree as ET, sys, re
+          lf = lh = 0
+          for f in glob.glob('test-results/unit/**/coverage.cobertura.xml', recursive=True):
+              for p in ET.parse(f).getroot().iter('package'):
+                  if re.search(r'(\.Core|SharedKernel)$', p.get('name', '')):
+                      for line in p.iter('line'):
+                          lf += 1
+                          if int(line.get('hits', '0')) > 0: lh += 1
+          pct = lh * 100 / lf if lf else 0
+          print(f'Dominio (Core+SharedKernel): {pct:.1f}% ({lh}/{lf} lineas)')
+          sys.exit(0 if pct >= 60 else 1)
+
+      # Ratchet de cobertura TOTAL (unit + integración unidos): piso 93.
+      - name: Cobertura total >= 93%
+        run: python tools/coverage.py test-results --min 93 --top 15
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: backend/test-results
+          retention-days: 7
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Format check (Prettier)
+        run: pnpm format:check
+
+      - name: Type-check (shared + apps)
+        run: pnpm -r run type-check
+
+      - name: Lint admin
+        run: pnpm --filter ./admin run lint
+
+      - name: Lint storefront
+        run: pnpm --filter ./storefront run lint
+
+      # Build de producción en el PR: type-check no ve violaciones de frontera
+      # RSC ni fallos de bundling.
+      - name: Build storefront (producción)
+        run: pnpm --filter ./storefront run build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:5080
+
+      - name: Build admin (producción)
+        run: pnpm --filter ./admin run build
+
+      - name: Unit tests + coverage (admin)
+        run: pnpm --filter ./admin exec vitest run --coverage
+
+      - name: Unit tests + coverage (storefront)
+        run: pnpm --filter ./storefront exec vitest run --coverage
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-coverage
+          path: |
+            admin/coverage/lcov.info
+            storefront/coverage/lcov.info
+          retention-days: 7
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: tiendafy
+          POSTGRES_PASSWORD: tiendafy
+          POSTGRES_DB: tiendafy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tiendafy"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      API_URL: http://localhost:5080
+      NEXT_PUBLIC_API_URL: http://localhost:5080
+      NEXT_PUBLIC_ADMIN_ORIGIN: http://localhost:5173
+      VITE_API_URL: http://localhost:5080
+      VITE_STOREFRONT_ORIGIN: http://{sub}.localhost:3000
+      PLATFORM_BASE_DOMAIN: localhost
+      E2E_STORE: e2etienda
+      PRIMARY_STORE_SUBDOMAIN: e2etienda
+      E2E_SEED: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      NEXT_TELEMETRY_DISABLED: '1'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # ---------------------------------------------------------------- API
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Caché de NuGet
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('backend/**/*.csproj', 'backend/Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Build de la API
+        run: dotnet build backend/src/Api/Api.csproj --configuration Release
+
+      # Arranca ya: aplica las migraciones mientras se compilan los frontends.
+      - name: Arrancar la API
+        working-directory: backend/src/Api
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          ASPNETCORE_URLS: http://localhost:5080
+          Media__EnsureBucketOnStartup: 'false'
+          Storefront__RevalidateUrl: http://localhost:3000/internal/revalidate
+          Storefront__RevalidateSecret: e2e-revalidate-secret
+        run: nohup dotnet run --configuration Release --no-build --no-launch-profile > "$RUNNER_TEMP/api.log" 2>&1 &
+
+      # ---------------------------------------------------------- Frontends
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Caché del build de Next
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: storefront/.next/cache
+          key: next-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('storefront/src/**', 'shared/**') }}
+          restore-keys: next-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      - name: Build storefront
+        run: pnpm --filter ./storefront run build
+
+      - name: Build admin
+        run: pnpm --filter ./admin run build
+
+      - name: Arrancar storefront y panel
+        env:
+          REVALIDATE_SECRET: e2e-revalidate-secret
+        run: |
+          nohup pnpm --filter ./storefront exec next start -p 3000 > "$RUNNER_TEMP/storefront.log" 2>&1 &
+          nohup pnpm --filter ./admin exec vite preview --port 5173 --strictPort > "$RUNNER_TEMP/admin.log" 2>&1 &
+
+      # ------------------------------------------------------------ Playwright
+      - name: Versión de Playwright
+        id: pw
+        working-directory: e2e
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Caché de Chromium
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium
+
+      - name: Instalar Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter tiendafy-e2e exec playwright install --with-deps --only-shell chromium
+
+      - name: Dependencias de Chromium
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter tiendafy-e2e exec playwright install-deps chromium
+
+      - name: Esperar el stack
+        run: |
+          wait_for() {
+            for _ in $(seq 1 90); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' "$2" || true)
+              if [ "$code" != "000" ] && { [ "$3" = any ] || [ "$code" = 200 ]; }; then
+                echo "$1 listo ($code)"; return 0
+              fi
+              sleep 2
+            done
+            echo "::error::$1 no respondió en $2"; return 1
+          }
+          wait_for API http://localhost:5080/health
+          wait_for Storefront http://localhost:3000/ any
+          wait_for Panel http://localhost:5173/
+
+      - name: Playwright
+        run: pnpm --filter tiendafy-e2e exec playwright test
+
+      # ----------------------------------------------------- Si algo falló
+      - name: Logs del stack
+        if: failure()
+        run: |
+          for f in api storefront admin; do
+            echo "::group::$f.log (últimas 200 líneas)"
+            tail -n 200 "$RUNNER_TEMP/$f.log" || true
+            echo "::endgroup::"
+          done
+
+      - name: Subir reporte, trazas y capturas
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+            ${{ runner.temp }}/*.log
+          retention-days: 7
+
+  # Guardas de infra: los tests de infra/tests/*.test.sh fijan el endurecimiento
+  # del compose, el orden del backup previo al deploy, el skip/rollback del
+  # workflow y el anonimizador. Si cambia algo de eso sin actualizar la guarda,
+  # esta job (y con ella la corrida entera) queda roja.
+  guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # El parseo de los snapshots de EF usa match(…, m) y delete de arrays, de
+      # GNU awk; en Ubuntu el awk por defecto es mawk.
+      - name: gawk
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gawk
+
+      - name: Guardas de infra
+        run: node scripts/test-infra.mjs
+
+  # Las tres imágenes que corre el compose de Dokploy (infra/compose.dokploy.yml),
+  # construidas con el MISMO contexto (la raíz del repo): acá se construyen, se
+  # escanean y, en un push a main, se publican en GHCR como
+  # ghcr.io/alanshalem/tiendafy-<servicio>:sha-<commit>. deploy.yml despliega
+  # exactamente esas imágenes; nada se recompila en la VPS. El publish solo
+  # corre una vez pasados los tests y el escaneo, y un tag ya publicado no se
+  # pisa (un re-run del mismo commit conserva la imagen que staging ya corre).
+  images:
+    name: Imagen ${{ matrix.name }} (build, escaneo, publish)
+    needs: [backend, frontend, e2e, guards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # El único job que escribe: en un push a main publica la imagen escaneada.
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            dockerfile: ./backend/Dockerfile
+          - name: storefront
+            dockerfile: ./storefront/Dockerfile
+          - name: admin
+            dockerfile: ./admin/Dockerfile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+
+      # Build de la imagen en el runner (los Dockerfiles usan la raíz como
+      # contexto y sus Dockerfile.dockerignore recortan el contexto y repiten las
+      # exclusiones de secretos). La caché de GHA (type=gha) evita re-descargar
+      # el store de pnpm y de NuGet en cada corrida.
+      - name: docker build ${{ matrix.name }}
+        uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf # v7.2.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: false
+          load: true
+          tags: tiendafy-${{ matrix.name }}:scan
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          # GIT_SHA es el build-arg del backend (lo expone GET /version); los
+          # Dockerfiles de los frontends no lo declaran y lo ignoran.
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      # Solo lo serio y con fix publicado: lo que no tiene fix no se corrige
+      # actualizando la imagen (Dependabot propone las bases nuevas).
+      - name: Trivy (CRITICAL/HIGH con fix)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: tiendafy-${{ matrix.name }}:scan
+          version: v0.70.0
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: '1'
+
+      # Build once, deploy many. El tag sha-<commit> nunca se pisa (un re-run
+      # conserva la imagen que staging ya corre); además se publican sha-<7>
+      # (lo que usa infra/deploy.sh y la documentación) y latest (el setup actual
+      # de producción, hasta el corte). El label enlaza el paquete al repo.
+      - name: Publish to GHCR (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tiendafy-${{ matrix.name }}:sha-$GITHUB_SHA"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          # Solo "not found" quiere decir sin publicar: otra respuesta (GHCR caída,
+          # un rate limit) puede esconder un tag que ya existe.
+          if output=$(docker manifest inspect "$image" 2>&1 >/dev/null); then
+            echo "$image ya publicado, no se pisa" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          elif ! grep -qi 'manifest unknown\|no such manifest\|not found' <<<"$output"; then
+            echo "::error::No pude verificar si $image existe, así que no lo publico (re-corré el job): $output"
+            exit 1
+          fi
+          for tag in "sha-$GITHUB_SHA" "sha-${GITHUB_SHA::7}" latest; do
+            target="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tiendafy-${{ matrix.name }}:$tag"
+            docker tag "tiendafy-${{ matrix.name }}:scan" "$target"
+            docker push "$target"
+            echo "Publicado $target" >>"$GITHUB_STEP_SUMMARY"
+          done
+          echo "Publicado $image" >>"$GITHUB_STEP_SUMMARY"

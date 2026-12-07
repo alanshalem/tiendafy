@@ -1,24 +1,39 @@
 #!/usr/bin/env bash
-# Deploy de un ambiente. Corre EN EL SERVIDOR (lo llama GitHub Actions por SSH,
-# o vos a mano si hace falta).
+# Deploy a mano de un ambiente, EN EL SERVIDOR (como root o un usuario del
+# grupo docker que pueda leer la API key de Dokploy).
 #
 #   ./infra/deploy.sh staging sha-a1b2c3d
 #   ./infra/deploy.sh prod    sha-a1b2c3d
 #
 # El tag es el mismo que se probó en staging: promover es volver a desplegar
-# ESE tag, no volver a construir. En staging, sin tag usa el del archivo de
-# variables; en producción el tag es obligatorio y no puede ser "latest".
+# ESE tag, no volver a construir. CI publica cada commit de main como
+# sha-<commit> y sha-<7 caracteres> (ver .github/workflows/ci.yml); en
+# producción el tag es obligatorio y no puede ser "latest".
 #
-# El orden importa: primero se traen las imágenes, después se copia la base,
-# corren las migraciones con la imagen NUEVA y recién ahí se recambian los
-# contenedores. Al revés, la app nueva arranca contra un esquema viejo y falla
-# en producción en el peor momento posible.
+# Hay dos caminos, según cómo esté el compose en Dokploy (lo mira solo):
 #
-# Desde la migración a Dokploy (T5) el stack corre como compose "raw" en
-# Dokploy, y el recambio se hace por su API: pull local de las imágenes nuevas,
-# compose.update (solo el tag de las imágenes de la app) y compose.deploy. El
-# docker-compose.stack.yml local sigue siendo la fuente de los valores (tag,
-# registro, major de Postgres) y de `compose pull`.
+# - Build-once (después de docs/go-live-build-once.md → "El corte de producción"):
+#   el compose es git con infra/compose.dokploy.yml y el deploy normal es
+#   .github/workflows/deploy.yml. Esto es su plan B (Actions caído, o un
+#   rollback que no conviene esperar): fija IMAGE_TAG en el env del
+#   ambiente de Dokploy MERGEADO (ese env tiene los secretos: nunca se manda un
+#   IMAGE_TAG suelto ni se imprime), vuelve PREDEPLOY_BACKUP a run, llama
+#   compose.deploy y espera a que la API corra la imagen nueva y responda
+#   /health. La copia previa, las migraciones y el recambio los hace el compose
+#   (pre-deploy-backup → migrate → api). No toca el branch del compose.
+#   Si lo que falló es la copia previa, el rollback a mano la saltea:
+#     PREDEPLOY_BACKUP=skip ./infra/deploy.sh prod <tag anterior>
+#   (queda skip en el env hasta el próximo deploy, que la vuelve a run).
+#
+# - Antes del corte (compose "raw" de Dokploy, hoy): el de siempre. Primero se
+#   traen las imágenes, después se copia la base, corren las migraciones con la
+#   imagen NUEVA y recién ahí se recambian los contenedores (compose.update
+#   cambia solo el tag de las imágenes de la app y compose.deploy despliega).
+#   Al revés, la app nueva arranca contra un esquema viejo y falla en
+#   producción en el peor momento posible. El docker-compose.stack.yml local
+#   sigue siendo la fuente de los valores (tag, registro, major de Postgres).
+#
+# Cualquier otro estado del compose (git, pero con otro archivo) frena.
 set -Eeuo pipefail
 
 ENVIRONMENT="${1:-}"
@@ -32,6 +47,131 @@ case "$ENVIRONMENT" in
     ;;
 esac
 
+# --- Dokploy ---
+# El stack vive en Dokploy. El deploy pasa por la API con una API key
+# (x-api-key) guardada en un archivo 600 de root, que llega a curl como config
+# por un descriptor (nunca en la línea de comandos, que ve cualquier usuario
+# con ps). Lo mismo los cuerpos de los POST, que pueden llevar el env con
+# secretos. Los contenedores se llaman <appName>-<servicio>-1.
+DOKPLOY_URL="${DOKPLOY_URL:-http://127.0.0.1:3000}"
+DOKPLOY_API_KEY_FILE="${DOKPLOY_API_KEY_FILE:-/root/course-secrets/dokploy-api-key}"
+DOKPLOY_COMPOSE_ID="${DOKPLOY_COMPOSE_ID:-1_ZnTgxPKmFZuTuLZDuv9}"
+DOKPLOY_APP_NAME="${DOKPLOY_APP_NAME:-tiendafy-stack-bslykm}"
+
+[ -r "$DOKPLOY_API_KEY_FILE" ] || {
+  echo "No puedo leer $DOKPLOY_API_KEY_FILE (la API key de Dokploy)." >&2
+  exit 1
+}
+dokploy_key_config() { printf 'header = "x-api-key: %s"\n' "$(cat "$DOKPLOY_API_KEY_FILE")"; }
+dokploy_get() { # dokploy_get <procedure> [curl --get args...]
+  local procedure="$1"
+  shift
+  curl -fsS --config <(dokploy_key_config) --get "$@" "$DOKPLOY_URL/api/$procedure" < /dev/null
+}
+dokploy_post_stdin() { # dokploy_post_stdin <procedure> < json-payload
+  curl -fsS --config <(dokploy_key_config) -H 'Content-Type: application/json' --data-binary @- "$DOKPLOY_URL/api/$1"
+}
+dokploy_post() { # dokploy_post <procedure> <json-payload>
+  printf '%s' "$2" | dokploy_post_stdin "$1"
+}
+# set_env_line KEY VALUE: el env por stdin, con KEY=VALUE en lugar de su línea
+# (o al final). El resto pasa intacto: environment.update REEMPLAZA el campo
+# entero (lo mismo hace .github/workflows/deploy.yml).
+set_env_line() {
+  awk -v key="$1" -v value="$2" '
+    index($0, key "=") == 1 { if (!done) print key "=" value; done = 1; next }
+    { print }
+    END { if (!done) print key "=" value }
+  '
+}
+
+deploy_build_once() { # deploy_build_once <compose.one JSON>
+  local compose="$1" app_name env_id environment want_env env_name existing_env previous_tag merged_env image addr backup_mode
+  [ -n "$TAG_ARG" ] || { echo "Falta el tag de la imagen (sha-<commit>)." >&2; exit 1; }
+  # La copia previa corre siempre, salvo que se pida skip a mano (el rollback
+  # cuando lo que falló es la copia). Otro valor es un error de tipeo.
+  backup_mode="${PREDEPLOY_BACKUP:-run}"
+  case "$backup_mode" in
+    run | skip) ;;
+    *)
+      echo "PREDEPLOY_BACKUP vale \"$backup_mode\": va run (o nada) o skip." >&2
+      exit 1
+      ;;
+  esac
+  if [ "$TAG_ARG" = latest ] || ! [[ $TAG_ARG =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "Va un tag concreto, el que se probó: ./infra/deploy.sh $ENVIRONMENT sha-<commit> (no \"$TAG_ARG\")." >&2
+    exit 1
+  fi
+  app_name="$(jq -r '.appName // ""' <<< "$compose")"
+  env_id="$(jq -r '.environmentId // ""' <<< "$compose")"
+  [[ $app_name =~ ^[a-zA-Z0-9._-]+$ ]] && [ -n "$env_id" ] || {
+    echo "compose.one no devolvió appName/environmentId usables." >&2
+    exit 1
+  }
+  environment="$(dokploy_get environment.one --data-urlencode "environmentId=$env_id")"
+  want_env=production
+  [ "$ENVIRONMENT" = staging ] && want_env=staging
+  env_name="$(jq -r '.name // ""' <<< "$environment")"
+  [ "$env_name" = "$want_env" ] || {
+    echo "El compose $DOKPLOY_COMPOSE_ID está en el ambiente \"$env_name\" de Dokploy, no en \"$want_env\". Revisá DOKPLOY_COMPOSE_ID." >&2
+    exit 1
+  }
+  # El env tiene secretos: no se imprime. Vacío es una lectura rota.
+  existing_env="$(jq -r '.env // ""' <<< "$environment")"
+  [ -n "$existing_env" ] || {
+    echo "El env del ambiente $env_name volvió vacío: no escribo nada." >&2
+    exit 1
+  }
+  previous_tag="$(printf '%s\n' "$existing_env" | sed -n 's/^IMAGE_TAG=//p' | head -n 1)"
+  merged_env="$(printf '%s\n' "$existing_env" | set_env_line IMAGE_TAG "$TAG_ARG" | set_env_line PREDEPLOY_BACKUP "$backup_mode")"
+
+  echo "==> $ENVIRONMENT (build-once): IMAGE_TAG ${previous_tag:-(ninguno)} → $TAG_ARG ($app_name)"
+  [ "$backup_mode" = run ] ||
+    echo "AVISO: PREDEPLOY_BACKUP=skip: este deploy NO copia la base antes de migrar (el próximo deploy la vuelve a run)." >&2
+  printf '%s' "$merged_env" | jq -Rs --arg id "$env_id" '{environmentId: $id, env: .}' |
+    dokploy_post_stdin environment.update > /dev/null
+  jq -cn --arg id "$DOKPLOY_COMPOSE_ID" --arg title "$TAG_ARG (infra/deploy.sh)" '{composeId: $id, title: $title}' |
+    dokploy_post_stdin compose.deploy > /dev/null
+
+  echo -n "==> esperando que la API corra $TAG_ARG y responda "
+  for _ in $(seq 1 120); do
+    image="$(docker inspect -f '{{.Config.Image}}' "$app_name-api-1" 2> /dev/null || true)"
+    if [[ $image == *":$TAG_ARG" ]]; then
+      addr="$(docker port "$app_name-api-1" 5080 2> /dev/null | head -n 1)"
+      if [ -n "$addr" ] && curl -fsS -o /dev/null "http://$addr/health" 2> /dev/null; then
+        echo "OK"
+        [ -z "$previous_tag" ] || echo "Si algo no anda: ./infra/deploy.sh $ENVIRONMENT $previous_tag"
+        return 0
+      fi
+    fi
+    echo -n "."
+    sleep 5
+  done
+  echo " FALLÓ"
+  echo "La API no levantó $TAG_ARG en 10 minutos: Dokploy → el servicio → Deployments." >&2
+  if [ -n "$previous_tag" ]; then
+    echo "Para volver a lo que corría antes:  ./infra/deploy.sh $ENVIRONMENT $previous_tag" >&2
+    echo "Si lo que falló es la copia previa (pre-deploy-backup), volvé sin ella:" >&2
+    echo "  PREDEPLOY_BACKUP=skip ./infra/deploy.sh $ENVIRONMENT $previous_tag" >&2
+    echo "(ver docs/go-live-build-once.md → \"Si un deploy falla\")." >&2
+  fi
+  exit 1
+}
+
+compose_json="$(dokploy_get compose.one --data-urlencode "composeId=$DOKPLOY_COMPOSE_ID")"
+source_type="$(jq -r '.sourceType // ""' <<< "$compose_json")"
+compose_path="$(jq -r '.composePath // ""' <<< "$compose_json")"
+if [ "$source_type" != raw ]; then
+  if [ "${compose_path#./}" = infra/compose.dokploy.yml ]; then
+    deploy_build_once "$compose_json"
+    exit 0
+  fi
+  echo "El compose $DOKPLOY_COMPOSE_ID es $source_type con \"$compose_path\": no es ni el raw de antes del corte ni" >&2
+  echo "infra/compose.dokploy.yml. Terminá el corte (docs/go-live-build-once.md → \"El corte de producción\")." >&2
+  exit 1
+fi
+
+# --- Antes del corte: el compose raw de siempre ---------------------------------
 cd "$(dirname "$0")/docker"
 
 ENV_FILE=".env.$ENVIRONMENT"
@@ -46,24 +186,6 @@ ENV_FILE=".env.$ENVIRONMENT"
 compose() { docker compose -f docker-compose.stack.yml --env-file "$ENV_FILE" "$@"; }
 APP_ENV="$(sed -n 's/^APP_ENV=//p' "$ENV_FILE" | tail -1)"
 
-# --- Dokploy (desde T5) ---
-# El stack vive en Dokploy como compose "raw". El deploy pasa por la API con una
-# API key (x-api-key) guardada en un archivo 600 de root. Los contenedores se
-# llaman <appName>-<servicio>-1.
-DOKPLOY_URL="${DOKPLOY_URL:-http://127.0.0.1:3000}"
-DOKPLOY_API_KEY_FILE="${DOKPLOY_API_KEY_FILE:-/root/course-secrets/dokploy-api-key}"
-DOKPLOY_COMPOSE_ID="${DOKPLOY_COMPOSE_ID:-1_ZnTgxPKmFZuTuLZDuv9}"
-DOKPLOY_APP_NAME="${DOKPLOY_APP_NAME:-tiendafy-stack-bslykm}"
-
-dokploy_get() { # dokploy_get <procedure> [curl --get args...]
-  local procedure="$1"; shift
-  curl -fsS -H "x-api-key: $(cat "$DOKPLOY_API_KEY_FILE")" --get "$@" "$DOKPLOY_URL/api/$procedure"
-}
-dokploy_post() { # dokploy_post <procedure> <json-payload>
-  local procedure="$1" payload="$2"
-  curl -fsS -H "x-api-key: $(cat "$DOKPLOY_API_KEY_FILE")" -H 'Content-Type: application/json' \
-    -d "$payload" "$DOKPLOY_URL/api/$procedure"
-}
 PG_CONTAINER="${DOKPLOY_APP_NAME}-postgres-1"
 API_CONTAINER="${DOKPLOY_APP_NAME}-api-1"
 
