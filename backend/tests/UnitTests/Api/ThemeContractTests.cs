@@ -13,7 +13,7 @@ namespace UnitTests.Api;
 /// </summary>
 public partial class ThemeContractTests
 {
-    private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
+    private static JsonElement Parse(string json) => JsonElement.Parse(json);
 
     private static IReadOnlyList<ThemeValidationError> ValidateSections(string sectionsJson) =>
         ThemeConfigValidator.Validate(Parse($$"""{ "colors": {}, "sections": {{sectionsJson}} }"""));

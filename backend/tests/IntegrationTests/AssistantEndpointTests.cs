@@ -118,7 +118,7 @@ public sealed class AssistantEndpointTests(ApiFactory factory)
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var result = Assert.Single(ResultsOf(factory.Ai.Calls(Sonnet)[1]));
-        Assert.Equal(1_000_000, JsonDocument.Parse(result).RootElement.GetProperty("revenue").GetProperty("minor").GetInt64());
+        Assert.Equal(1_000_000, JsonElement.Parse(result).GetProperty("revenue").GetProperty("minor").GetInt64());
         Assert.DoesNotContain("99.999", result);
     }
 

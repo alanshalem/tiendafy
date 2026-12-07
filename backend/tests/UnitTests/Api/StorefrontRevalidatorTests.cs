@@ -47,7 +47,7 @@ public sealed class StorefrontRevalidatorTests
         Assert.Equal(HttpMethod.Post, request.Method);
         Assert.Equal(Url, request.RequestUri!.ToString());
         Assert.Equal("s3creto", request.Headers.GetValues("X-Revalidate-Secret").Single());
-        var json = JsonDocument.Parse(body).RootElement;
+        var json = JsonElement.Parse(body);
         Assert.Equal(Tenant, json.GetProperty("tenantId").GetGuid());
         Assert.Equal(["categories", "catalog"], json.GetProperty("scopes").EnumerateArray().Select(s => s.GetString()));
     }

@@ -164,7 +164,7 @@ public sealed class AiUsageTests(ApiFactory factory)
         var res = await m.ExpectOkAsync(HttpMethod.Get, $"{Usage}?month=2026-05");
         var raw = await res.Content.ReadAsStringAsync();
         Assert.DoesNotContain("@", raw);
-        var users = JsonDocument.Parse(raw).RootElement.GetProperty("byUser").EnumerateArray().ToList();
+        var users = JsonElement.Parse(raw).GetProperty("byUser").EnumerateArray().ToList();
         Assert.Equal(2, users.Count);
         Assert.Equal(userId, users[0].GetProperty("userId").GetGuid());
         Assert.StartsWith("Test ", users[0].GetProperty("name").GetString());

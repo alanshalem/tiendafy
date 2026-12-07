@@ -24,7 +24,7 @@ public sealed class TelegramChannelTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var method = request.RequestUri!.Segments[^1];
-            Calls.Add((method, JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)).RootElement.Clone()));
+            Calls.Add((method, JsonElement.Parse(await request.Content!.ReadAsStringAsync(ct))));
             var (status, body) = responses[Math.Min(Calls.Count - 1, responses.Length - 1)];
             return new HttpResponseMessage(status) { Content = new StringContent(body) };
         }

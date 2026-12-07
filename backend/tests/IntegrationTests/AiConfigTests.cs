@@ -43,7 +43,7 @@ public sealed class AiConfigTests(ApiFactory factory)
         var res = await m.ExpectOkAsync(HttpMethod.Get, Config);
         var raw = await res.Content.ReadAsStringAsync();
         Assert.DoesNotContain(Key, raw);
-        var anthropic = ProviderOf(JsonDocument.Parse(raw).RootElement, "Anthropic");
+        var anthropic = ProviderOf(JsonElement.Parse(raw), "Anthropic");
         Assert.True(anthropic.GetProperty("configured").GetBoolean());
         Assert.Equal("a1b2", anthropic.GetProperty("last4").GetString());
 

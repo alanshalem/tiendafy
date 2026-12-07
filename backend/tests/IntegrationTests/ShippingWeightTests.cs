@@ -78,8 +78,8 @@ public sealed class ShippingWeightTests(ApiFactory factory)
         // las alturas se apilan y el largo y el ancho son los del más grande.
         var correo = await shopper.ExpectJsonAsync(HttpMethod.Post, "/api/v1/shipping/correo/quote",
             new { postalCode = "1636", units = 3, items = cart });
-        var dims = JsonDocument.Parse(factory.ExternalHttp.SentTo($"{Correo}/rates").Last().Body!)
-            .RootElement.GetProperty("dimensions");
+        var dims = JsonElement.Parse(factory.ExternalHttp.SentTo($"{Correo}/rates").Last().Body!)
+            .GetProperty("dimensions");
         Assert.Equal(16_600, dims.GetProperty("weight").GetInt32());
         Assert.Equal(40, dims.GetProperty("length").GetInt32());
         Assert.Equal(40, dims.GetProperty("width").GetInt32());
@@ -88,8 +88,8 @@ public sealed class ShippingWeightTests(ApiFactory factory)
         // Zipnova y Andreani: un paquete por unidad, cada uno con su peso.
         await shopper.ExpectJsonAsync(HttpMethod.Post, "/api/v1/shipping/zipnova/quote",
             new { postalCode = "1636", city = "Olivos", state = "Buenos Aires", items = cart, declaredValue = 60_000m });
-        var packages = JsonDocument.Parse(factory.ExternalHttp.SentTo($"{Zipnova}/shipments/quote").Last().Body!)
-            .RootElement.GetProperty("packages").EnumerateArray().Select(p => p.GetProperty("weight").GetInt32()).ToList();
+        var packages = JsonElement.Parse(factory.ExternalHttp.SentTo($"{Zipnova}/shipments/quote").Last().Body!)
+            .GetProperty("packages").EnumerateArray().Select(p => p.GetProperty("weight").GetInt32()).ToList();
         Assert.Equal([15_000, 800, 800], packages);
 
         await shopper.ExpectJsonAsync(HttpMethod.Post, "/api/v1/shipping/andreani/quote",
@@ -110,7 +110,7 @@ public sealed class ShippingWeightTests(ApiFactory factory)
 
         // Un storefront viejo (solo cantidad) sigue cotizando, con el default.
         await shopper.ExpectJsonAsync(HttpMethod.Post, "/api/v1/shipping/correo/quote", new { postalCode = "1636", units = 2 });
-        dims = JsonDocument.Parse(factory.ExternalHttp.SentTo($"{Correo}/rates").Last().Body!).RootElement.GetProperty("dimensions");
+        dims = JsonElement.Parse(factory.ExternalHttp.SentTo($"{Correo}/rates").Last().Body!).GetProperty("dimensions");
         Assert.Equal(1_600, dims.GetProperty("weight").GetInt32());
     }
 
@@ -144,8 +144,8 @@ public sealed class ShippingWeightTests(ApiFactory factory)
             provinceCode = "C",
             postalCode = "1043",
         });
-        var shippingBody = JsonDocument.Parse(factory.ExternalHttp.SentTo($"{Correo}/shipping/import").Last().Body!)
-            .RootElement.GetProperty("shipping");
+        var shippingBody = JsonElement.Parse(factory.ExternalHttp.SentTo($"{Correo}/shipping/import").Last().Body!)
+            .GetProperty("shipping");
         Assert.Equal(16_600, shippingBody.GetProperty("weight").GetInt32());
         Assert.Equal(25, shippingBody.GetProperty("height").GetInt32());
     }

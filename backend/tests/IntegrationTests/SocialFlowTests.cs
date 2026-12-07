@@ -345,7 +345,7 @@ public sealed class SocialFlowTests
     // ---------------------------------------------------------------- helpers
 
     private static async Task<string> DetailAsync(HttpResponseMessage response) =>
-        JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString()!;
+        JsonElement.Parse(await response.Content.ReadAsStringAsync()).GetProperty("detail").GetString()!;
 
     /// <summary>El OAuth completo de una red: pedir la URL y volver por el callback.</summary>
     private async Task<string> ConnectAsync(Merchant merchant, string connector)

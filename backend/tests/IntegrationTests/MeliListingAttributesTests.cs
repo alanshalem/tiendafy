@@ -47,7 +47,7 @@ public sealed class MeliListingAttributesTests(ApiFactory factory)
 
         await store.PostAsync($"/api/v1/admin/meli/products/{productId}/publish", new { categoryId = "MLA1" });
 
-        var body = JsonDocument.Parse(factory.ExternalHttp.SentTo($"{Api}/items").Last(r => r.Uri.AbsolutePath == "/items").Body!).RootElement;
+        var body = JsonElement.Parse(factory.ExternalHttp.SentTo($"{Api}/items").Last(r => r.Uri.AbsolutePath == "/items").Body!);
         var attributes = body.GetProperty("attributes").EnumerateArray().ToDictionary(a => a.GetProperty("id").GetString()!);
         Assert.Equal("242084", attributes["IS_KIT"].GetProperty("value_id").GetString());
         Assert.Equal("7790001000017", attributes["GTIN"].GetProperty("value_name").GetString());
@@ -68,7 +68,7 @@ public sealed class MeliListingAttributesTests(ApiFactory factory)
 
         await store.PostAsync($"/api/v1/admin/meli/products/{productId}/publish", new { categoryId = "MLA2" });
 
-        var body = JsonDocument.Parse(factory.ExternalHttp.SentTo($"{Api}/items").Last(r => r.Uri.AbsolutePath == "/items").Body!).RootElement;
+        var body = JsonElement.Parse(factory.ExternalHttp.SentTo($"{Api}/items").Last(r => r.Uri.AbsolutePath == "/items").Body!);
         var ids = body.GetProperty("attributes").EnumerateArray().Select(a => a.GetProperty("id").GetString()).ToList();
         Assert.DoesNotContain("GTIN", ids);
     }
@@ -179,7 +179,7 @@ public sealed class MeliListingAttributesTests(ApiFactory factory)
 
         Assert.Equal(1, response.GetProperty("updatedListings").GetInt32());
         var put = Assert.Single(PutsTo(meliItems[0]));
-        var body = JsonDocument.Parse(put.Body!).RootElement;
+        var body = JsonElement.Parse(put.Body!);
         // Solo atributos: ni categoría ni SELLER_SKU (que es de la variación).
         Assert.Equal(["attributes"], body.EnumerateObject().Select(p => p.Name));
         var attributes = body.GetProperty("attributes").EnumerateArray().ToList();
@@ -204,7 +204,7 @@ public sealed class MeliListingAttributesTests(ApiFactory factory)
         await store.PostAsync($"{Catalog}/items/{items[0]}/push-to-meli", new { });
 
         var put = Assert.Single(PutsTo(meliItems[0]));
-        var attributes = JsonDocument.Parse(put.Body!).RootElement.GetProperty("attributes").EnumerateArray()
+        var attributes = JsonElement.Parse(put.Body!).GetProperty("attributes").EnumerateArray()
             .ToDictionary(a => a.GetProperty("id").GetString()!);
         // Lo nuestro gana por id; lo que no tocamos viaja igual, para que sirva si el PUT reemplaza la lista.
         Assert.Equal("7790001000017", attributes["GTIN"].GetProperty("value_name").GetString());

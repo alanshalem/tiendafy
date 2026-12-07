@@ -179,7 +179,7 @@ public sealed class ThemeDraftTests(ApiFactory factory)
     {
         var merchant = await Merchant.CreateAsync(factory, "thdef");
         var published = await merchant.GetAsync("/api/v1/theme");
-        var expected = JsonDocument.Parse(Themes.Infrastructure.ThemeContract.DefaultConfigJson).RootElement;
+        var expected = JsonElement.Parse(Themes.Infrastructure.ThemeContract.DefaultConfigJson);
         Assert.Equal(expected.GetProperty("schemaVersion").GetInt32(), published.GetProperty("schemaVersion").GetInt32());
         Assert.Equal(expected.GetProperty("sections").GetArrayLength(), published.GetProperty("sections").GetArrayLength());
     }

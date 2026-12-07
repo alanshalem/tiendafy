@@ -120,7 +120,7 @@ public sealed class FiscalWorkerTests(ApiFactory factory)
     /// <summary>Los emails "factura" que salieron a esa dirección, con sus adjuntos.</summary>
     private List<JsonElement> InvoiceEmailsTo(string address) =>
         [.. factory.ExternalHttp.SentTo(ApiFactory.ResendEmails)
-            .Select(r => JsonDocument.Parse(r.Body!).RootElement)
+            .Select(r => JsonElement.Parse(r.Body!))
             .Where(e => e.GetProperty("to")[0].GetString() == address
                         && e.GetProperty("subject").GetString()!.StartsWith("Tu factura", StringComparison.Ordinal))];
 
@@ -184,7 +184,7 @@ public sealed class FiscalWorkerTests(ApiFactory factory)
         var order = await merchant.CreateSaleAsync(priceMinor: 20_000_00, buyerEmail: buyer);
         List<JsonElement> EmailsToBuyer() =>
             [.. factory.ExternalHttp.SentTo(ApiFactory.ResendEmails)
-                .Select(r => JsonDocument.Parse(r.Body!).RootElement)
+                .Select(r => JsonElement.Parse(r.Body!))
                 .Where(e => e.GetProperty("to")[0].GetString() == buyer
                             && e.GetProperty("subject").GetString()!.StartsWith("Tu ", StringComparison.Ordinal))];
 

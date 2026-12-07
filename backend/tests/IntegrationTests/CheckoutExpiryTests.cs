@@ -159,7 +159,7 @@ public sealed class CheckoutExpiryTests(ApiFactory factory)
         (await shopper.ExpectJsonAsync(HttpMethod.Get, $"/api/v1/checkout/{checkoutId}")).GetProperty("status").GetString();
 
     private static async Task<string> DetailAsync(HttpResponseMessage res) =>
-        JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString() ?? "";
+        JsonElement.Parse(await res.Content.ReadAsStringAsync()).GetProperty("detail").GetString() ?? "";
 
     /// <summary>La sesión con el plazo cumplido (hace un minuto).</summary>
     private async Task DueAsync(Guid checkoutId)

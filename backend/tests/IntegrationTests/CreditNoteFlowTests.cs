@@ -82,7 +82,7 @@ public sealed class CreditNoteFlowTests
         var over = await merchant.SendAsync(HttpMethod.Post, $"/api/v1/orders/{order}/credit-notes",
             new { amount = 4_500.01m, idempotencyKey = Guid.NewGuid().ToString() });
         Assert.Equal(HttpStatusCode.BadRequest, over.StatusCode);
-        Assert.Contains("4.500,00", JsonDocument.Parse(await over.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString());
+        Assert.Contains("4.500,00", JsonElement.Parse(await over.Content.ReadAsStringAsync()).GetProperty("detail").GetString());
 
         // Sin clave o sin monto, no.
         Assert.Equal(HttpStatusCode.BadRequest, (await merchant.SendAsync(HttpMethod.Post, $"/api/v1/orders/{order}/credit-notes", new { amount = 10m })).StatusCode);

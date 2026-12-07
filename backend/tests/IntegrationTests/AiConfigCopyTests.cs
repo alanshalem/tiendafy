@@ -65,7 +65,7 @@ public sealed class AiConfigCopyTests(ApiFactory factory)
         var raw = await res.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.DoesNotContain(Key, raw);
-        Assert.Equal([b.TenantId], JsonDocument.Parse(raw).RootElement.GetProperty("copied").EnumerateArray().Select(x => x.GetGuid()));
+        Assert.Equal([b.TenantId], JsonElement.Parse(raw).GetProperty("copied").EnumerateArray().Select(x => x.GetGuid()));
 
         // La clave del destino es la misma, cifrada de nuevo, y arranca sin resultado de prueba.
         var source = await CredentialOfAsync(a.TenantId);

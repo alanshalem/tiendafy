@@ -38,7 +38,17 @@ public sealed class PanelAccountEmailTests(ApiFactory factory)
         try
         {
             var request = factory.CreateClient().PostAsJsonAsync(path, new { email });
-            var answered = await Task.WhenAny(request, Task.Delay(TimeSpan.FromSeconds(10))) == request;
+            // WaitAsync y no WhenAny con Task.Delay: el timer no queda corriendo (CA2027).
+            bool answered;
+            try
+            {
+                await request.WaitAsync(TimeSpan.FromSeconds(10));
+                answered = true;
+            }
+            catch (TimeoutException)
+            {
+                answered = false;
+            }
             Assert.True(answered, "El endpoint esperó al proveedor de email.");
             Assert.Equal(HttpStatusCode.NoContent, (await request).StatusCode);
         }

@@ -41,7 +41,7 @@ public sealed class AiRateLimitTests : IClassFixture<AiRateLimitTests.LowLimitFa
 
         var limited = await owner.SendAsync(HttpMethod.Post, ShortText, body);
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
-        Assert.Equal("RateLimit.Exceeded", JsonDocument.Parse(await limited.Content.ReadAsStringAsync()).RootElement.GetProperty("title").GetString());
+        Assert.Equal("RateLimit.Exceeded", JsonElement.Parse(await limited.Content.ReadAsStringAsync()).GetProperty("title").GetString());
         Assert.Equal(2, _factory.Ai.Calls(Haiku).Count);
 
         // Otro usuario de la misma tienda tiene su propio cupo.

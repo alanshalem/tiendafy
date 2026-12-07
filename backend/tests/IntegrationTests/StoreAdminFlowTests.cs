@@ -149,7 +149,7 @@ public sealed class StoreAdminFlowTests
         var shipping = await merchant.PostAsync("/api/v1/admin/shipping/methods", new { name = "Moto", kind = "delivery", price = 3000m });
         await merchant.PutAsync("/api/v1/payments/payway/connection", new { siteId = "1", environment = "SANDBOX", publicKey = "pub", privateKey = "priv" });
         _factory.ExternalHttp.On(HttpMethod.Post, $"{Payments.Core.Domain.PaywayConnection.SandboxBaseUrl}/payments", (_, body) =>
-            FakeHttp.Json(new { id = Random.Shared.Next(), status = "approved", amount = JsonDocument.Parse(body!).RootElement.GetProperty("amount").GetInt64() }, HttpStatusCode.Created));
+            FakeHttp.Json(new { id = Random.Shared.Next(), status = "approved", amount = JsonElement.Parse(body!).GetProperty("amount").GetInt64() }, HttpStatusCode.Created));
         var checkoutId = await shopper.CheckoutAsync(variantId, shippingMethodId: shipping.GetProperty("id").GetGuid(), address: "Corrientes 1234, CABA");
         var paid = await shopper.ExpectJsonAsync(HttpMethod.Post, $"/api/v1/checkout/{checkoutId}/pay-payway",
             new { token = "tok", bin = "450799", installments = 1, isDebit = false, couponCode = "VERANO10" });

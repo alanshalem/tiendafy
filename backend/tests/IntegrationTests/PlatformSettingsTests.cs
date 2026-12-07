@@ -86,7 +86,7 @@ public sealed class PlatformSettingsTests(ApiFactory factory)
             // El secreto jamás viaja en claro en la respuesta.
             Assert.DoesNotContain("re_live_super_secret_9876", updatedRaw, StringComparison.Ordinal);
 
-            var updated = JsonDocument.Parse(updatedRaw).RootElement;
+            var updated = JsonElement.Parse(updatedRaw);
             Assert.True(updated.GetProperty("switches").GetProperty("aiDisabled").GetProperty("value").GetBoolean());
             Assert.Equal("database", updated.GetProperty("switches").GetProperty("aiDisabled").GetProperty("source").GetString());
 

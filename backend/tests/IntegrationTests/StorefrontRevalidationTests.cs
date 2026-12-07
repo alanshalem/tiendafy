@@ -22,7 +22,7 @@ public sealed class StorefrontRevalidationTests(ApiFactory factory)
     /// <summary>Los avisos que recibió el storefront para esta tienda.</summary>
     private List<(string[] Scopes, string? Secret)> NoticesFor(Merchant store) =>
         [.. factory.ExternalHttp.SentTo(ApiFactory.StorefrontRevalidate)
-            .Select(r => (Json: JsonDocument.Parse(r.Body!).RootElement, r.Headers))
+            .Select(r => (Json: JsonElement.Parse(r.Body!), r.Headers))
             .Where(r => r.Json.GetProperty("tenantId").GetGuid() == store.TenantId)
             .Select(r => (
                 r.Json.GetProperty("scopes").EnumerateArray().Select(s => s.GetString()!).ToArray(),

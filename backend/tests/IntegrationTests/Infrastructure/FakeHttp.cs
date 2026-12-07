@@ -50,7 +50,7 @@ public sealed class FakeHttp
     /// <summary>Los emails mandados a esa dirección, en orden.</summary>
     public List<Email> EmailsTo(string address) =>
         [.. SentTo(ApiFactory.ResendEmails)
-            .Select(r => JsonDocument.Parse(r.Body!).RootElement)
+            .Select(r => JsonElement.Parse(r.Body!))
             .Where(e => e.GetProperty("to")[0].GetString()!.Equals(address, StringComparison.OrdinalIgnoreCase))
             .Select(e => new Email(
                 e.GetProperty("to")[0].GetString()!,
