@@ -35,6 +35,11 @@ RUN find admin/dist/assets -type f \( -name '*.js' -o -name '*.css' -o -name '*.
 # El sitio queda de root y de solo lectura: lo único que cambia al arrancar
 # (config.js y la CSP de connect-src) se escribe en /tmp (docker-config.sh).
 FROM nginxinc/nginx-unprivileged:alpine
+# La base sale con paquetes de Alpine atrasados (curl, musl, libxml2…): los
+# parches se toman al construir, como root, y la imagen vuelve a correr como 101.
+USER root
+RUN apk upgrade --no-cache
+USER 101
 COPY --from=build /repo/admin/dist /usr/share/nginx/html
 COPY admin/nginx.conf /etc/nginx/conf.d/default.conf
 COPY admin/nginx-security-headers.conf /etc/nginx/snippets/security-headers.conf
