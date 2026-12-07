@@ -42,8 +42,8 @@ grep -qE '^[[:space:]]*@tiendafy_staging_auth not method OPTIONS$' <<< "$guard" 
 grep -qE '^[[:space:]]*import tiendafy\.staging\.users$' <<< "$guard" && ok 'los usuarios salen de tiendafy.staging.users' ||
   fail 'el basic auth no importa tiendafy.staging.users'
 
-for spec in 'api.stg.{$TIENDAFY_DOMAIN}|5081' 'admin.stg.{$TIENDAFY_DOMAIN}|8091' \
-  'stg.{$TIENDAFY_DOMAIN}, *.stg.{$TIENDAFY_DOMAIN}|3901'; do
+for spec in 'api.staging.{$TIENDAFY_DOMAIN}|5081' 'admin.staging.{$TIENDAFY_DOMAIN}|8091' \
+  'staging.{$TIENDAFY_DOMAIN}, *.staging.{$TIENDAFY_DOMAIN}|3901'; do
   addr="${spec%|*}" port="${spec#*|}"
   b="$(block "$addr")"
   if [ -z "$b" ]; then

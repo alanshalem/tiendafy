@@ -10,7 +10,7 @@ esto**: todo cae a `localhost` por defecto. Qué es cada variable:
 
 | | Producción | Staging |
 |---|---|---|
-| Dominio | `tudominio.com` | `stg.tudominio.com` |
+| Dominio | `tudominio.com` | `staging.tudominio.com` |
 | Variables | `infra/docker/.env.prod` | `infra/docker/.env.staging` |
 | Proyecto compose | `tiendafy-prod` | `tiendafy-staging` |
 | Base de datos | propia, con backup diario | propia, descartable |
@@ -271,7 +271,7 @@ La API confía en `X-Forwarded-Proto`/`X-Forwarded-For` de las redes de
 `TRUSTED_PROXY_CIDR_*` y manda HSTS. Caddy termina TLS y redirige
 HTTP→HTTPS; la app no redirige (evita loops).
 
-**Wildcard DNS + TLS**: `*.tudominio.com` y `*.stg.tudominio.com` apuntan al
+**Wildcard DNS + TLS**: `*.tudominio.com` y `*.staging.tudominio.com` apuntan al
 servidor. Los certificados comodín salen por **DNS-01 con el plugin de
 Cloudflare** (`infra/edge/Dockerfile`), con un token acotado a la zona: así una
 tienda nueva funciona desde el primer visitante, sin emitir un certificado en el
@@ -866,9 +866,9 @@ las claves de DataProtection, ver *Rotar las claves de DataProtection*.
   TOTP) — feature de producto.
 - **CORS multi-tenant**: el API acepta con credenciales el panel, el dominio de la
   plataforma y `<tienda>.PlatformBaseDomain` (un solo nivel, que no sea un
-  subdominio reservado de `Subdomain.cs`: admin, api, img, media, stg…) y los de
+  subdominio reservado de `Subdomain.cs`: admin, api, img, media, staging…) y los de
   `Cors__AllowedOrigins`; nunca el host de las fotos (`Media:PublicBaseUrl`) ni
-  lo de staging cuando cuelga de producción (`x.stg.<dominio>`). Las tiendas
+  lo de staging cuando cuelga de producción (`x.staging.<dominio>`). Las tiendas
   cargan scripts de terceros que configura cada comercio (GTM, Pixel, Clarity):
   por eso la sesión del panel no vale desde ellas (ver *CSRF* arriba). Aislamiento
   total = servir las tiendas en un **dominio registrable aparte** del admin/API

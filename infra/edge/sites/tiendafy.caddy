@@ -2,7 +2,7 @@
 # Tiendafy (producción). Los servicios escuchan en 127.0.0.1 (ver los puertos
 # en infra/docker/.env.prod): API 5080, tiendas 3000, panel 8090.
 #
-# Staging (stg.<dominio>, basic auth y noindex) está en tiendafy.staging.caddy.
+# Staging (staging.<dominio>, basic auth y noindex) está en tiendafy.staging.caddy.
 # ============================================================
 
 # Los dominios de la plataforma usan certificados por DNS-01 (Cloudflare): el

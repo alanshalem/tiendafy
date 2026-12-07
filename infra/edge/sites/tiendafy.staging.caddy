@@ -1,5 +1,5 @@
 # ============================================================
-# Tiendafy STAGING (stg.<dominio>): la copia anonimizada de producción.
+# Tiendafy STAGING (staging.<dominio>): la copia anonimizada de producción.
 # Ver docs/go-live-build-once.md → "El borde de staging (basic auth y noindex)".
 #
 # Los mismos bloques que tiendafy.caddy, con los puertos de staging (los del
@@ -18,7 +18,7 @@
 
 # Basic auth para todo menos el preflight de CORS: el navegador manda el
 # OPTIONS sin credenciales (siempre), y un 401 ahí rompe cada llamada del panel
-# y de la tienda a api.stg. El OPTIONS no devuelve datos.
+# y de la tienda a api.staging. El OPTIONS no devuelve datos.
 (tiendafy_staging_guard) {
 	header {
 		X-Robots-Tag "noindex, nofollow"
@@ -30,22 +30,22 @@
 	}
 }
 
-api.stg.{$TIENDAFY_DOMAIN} {
+api.staging.{$TIENDAFY_DOMAIN} {
 	import security_headers
 	import tiendafy_tls
 	import tiendafy_staging_guard
 	reverse_proxy 172.17.0.1:5081
 }
 
-admin.stg.{$TIENDAFY_DOMAIN} {
+admin.staging.{$TIENDAFY_DOMAIN} {
 	import security_headers
 	import tiendafy_tls
 	import tiendafy_staging_guard
 	reverse_proxy 172.17.0.1:8091
 }
 
-# La tienda principal (stg.<dominio>) y cada tienda por subdominio.
-stg.{$TIENDAFY_DOMAIN}, *.stg.{$TIENDAFY_DOMAIN} {
+# La tienda principal (staging.<dominio>) y cada tienda por subdominio.
+staging.{$TIENDAFY_DOMAIN}, *.staging.{$TIENDAFY_DOMAIN} {
 	import security_headers
 	import block_internal
 	import tiendafy_tls

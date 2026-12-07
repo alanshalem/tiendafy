@@ -14,7 +14,9 @@ public sealed partial record Subdomain
     private static partial Regex ValidPattern();
 
     // img/media: el host de las fotos (MEDIA_PUBLIC_BASE_URL, ver .env.prod.example).
-    // stg: staging cuelga de producción (stg.<dominio>).
+    // staging: staging cuelga de producción (staging.<dominio>); una tienda con ese
+    // nombre chocaría con el sitio de staging. stg sigue reservado: fue el nombre
+    // viejo de staging.
     private static readonly HashSet<string> Reserved =
     [
         "www", "admin", "api", "app", "staging", "stg", "dev", "test",

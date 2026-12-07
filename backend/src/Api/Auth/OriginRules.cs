@@ -85,8 +85,8 @@ public sealed class OriginRules
         // Dev local: las tiendas son <sub>.localhost:3000 (en producción no se aceptan).
         if (_development && (host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal))) return true;
         // El dominio pelado (atiende la tienda principal) y <tienda>.<dominio>: un
-        // solo nivel, y no uno reservado (admin, api, img, stg…). Así quedan afuera
-        // también los de staging cuando cuelga de producción (x.stg.<dominio>).
+        // solo nivel, y no uno reservado (admin, api, img, staging…). Así quedan afuera
+        // también los de staging cuando cuelga de producción (x.staging.<dominio>).
         if (host == _platform) return true;
         if (!host.EndsWith("." + _platform, StringComparison.Ordinal)) return false;
         var label = host[..^(_platform.Length + 1)];

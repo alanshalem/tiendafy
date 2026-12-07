@@ -32,8 +32,8 @@ public sealed class OriginRulesTests
     [InlineData("https://img.tiendafy.com.ar", false)]    // las fotos
     [InlineData("https://api.tiendafy.com.ar", false)]    // reservado
     [InlineData("https://staging.tiendafy.com.ar", false)]
-    [InlineData("https://mates.stg.tiendafy.com.ar", false)] // staging colgado de producción
-    [InlineData("https://admin.stg.tiendafy.com.ar", false)]
+    [InlineData("https://mates.staging.tiendafy.com.ar", false)] // staging colgado de producción
+    [InlineData("https://admin.staging.tiendafy.com.ar", false)]
     [InlineData("https://tiendafy.com.ar.evil.com", false)]
     [InlineData("https://eviltiendafy.com.ar", false)]
     [InlineData("http://localhost:5173", false)]          // localhost solo en desarrollo
@@ -54,7 +54,7 @@ public sealed class OriginRulesTests
     [InlineData("https://api.tiendafy.com.ar", true)]         // la propia API
     [InlineData("https://mates.tiendafy.com.ar", false)]      // una tienda
     [InlineData("https://img.tiendafy.com.ar", false)]        // las fotos
-    [InlineData("https://admin.stg.tiendafy.com.ar", false)]  // el panel de staging
+    [InlineData("https://admin.staging.tiendafy.com.ar", false)]  // el panel de staging
     [InlineData("https://sitio-malicioso.example", false)]
     public void La_sesion_del_panel(string? origin, bool allowed)
     {

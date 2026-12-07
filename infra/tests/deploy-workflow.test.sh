@@ -118,7 +118,7 @@ echo "GET $url" >> "$FAKE/site"
 host="${url#*://}"
 host="${host%%/*}"
 code=""
-if [[ $host == *stg* ]] && ! grep -q "user = \"$FAKE_BASIC_AUTH\"" <<< "$config"; then
+if [[ $host == *staging* ]] && ! grep -q "user = \"$FAKE_BASIC_AUTH\"" <<< "$config"; then
   code=401
 fi
 if [[ $url == */version ]]; then
@@ -159,7 +159,7 @@ run_step() { # run_step <script> [VAR=valor…] → exit del paso; salida en $wo
     DOKPLOY_COMPOSE_ID_PRODUCTION=compose-prod DOKPLOY_ENVIRONMENT_ID_PRODUCTION=env-prod \
     DOKPLOY_API_KEY_PRODUCTION=fake-key DOKPLOY_COMPOSE_ID_STAGING=compose-stg \
     DOKPLOY_ENVIRONMENT_ID_STAGING=env-stg DOKPLOY_API_KEY_STAGING=fake-key \
-    SITE_URL_PRODUCTION=https://api.puenteoriente.com.ar SITE_URL_STAGING=https://api.stg.puenteoriente.com.ar \
+    SITE_URL_PRODUCTION=https://api.puenteoriente.com.ar SITE_URL_STAGING=https://api.staging.puenteoriente.com.ar \
     GITHUB_ENV="$work/github_env" GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=alanshalem/tiendafy \
     GITHUB_RUN_ID=1 "$@" bash "$script" > "$work/out" 2>&1
 }
@@ -292,7 +292,7 @@ reset_fake "$prod_env" v1.0.0
 run_step "$work/health.sh" ENVIRONMENT=staging STAGING_BASIC_AUTH=staging-user:staging-pass
 got=$?
 [ "$got" = 0 ] && ok 'health: staging con el basic auth da 200' || fail "health: staging salió $got: $(tail -3 "$work/out")"
-for url in https://api.stg.puenteoriente.com.ar/health https://stg.puenteoriente.com.ar/ https://admin.stg.puenteoriente.com.ar/; do
+for url in https://api.staging.puenteoriente.com.ar/health https://staging.puenteoriente.com.ar/ https://admin.staging.puenteoriente.com.ar/; do
   grep -qx "GET $url" "$work/fake/site" && ok "health: staging pide $url" || fail "health: staging no pidió $url"
 done
 no_key_in_argv health
@@ -302,7 +302,7 @@ run_step "$work/health.sh" ENVIRONMENT=staging STAGING_BASIC_AUTH=otro:usuario
 [ $? != 0 ] && ok 'health: un 401 de staging es un deploy roto' || fail 'health: staging con 401 pasó'
 
 reset_fake "$prod_env" v1.0.0
-run_step "$work/health.sh" ENVIRONMENT=staging STAGING_BASIC_AUTH=staging-user:staging-pass FAKE_CODE_api_stg_puenteoriente_com_ar=401
+run_step "$work/health.sh" ENVIRONMENT=staging STAGING_BASIC_AUTH=staging-user:staging-pass FAKE_CODE_api_staging_puenteoriente_com_ar=401
 [ $? != 0 ] && ok 'health: /health en 401 con credenciales buenas es un deploy roto' || fail 'health: /health 401 pasó'
 
 # Dokploy dice done pero la API sigue con la imagen de antes (el env del
@@ -315,7 +315,7 @@ got=$?
 grep -qx 'GET https://api.puenteoriente.com.ar/version' "$work/fake/site" && ok 'health: pide /version de la API' || fail 'health: no pidió /version'
 reset_fake "$prod_env" v1.0.0
 run_step "$work/health.sh" ENVIRONMENT=staging STAGING_BASIC_AUTH=staging-user:staging-pass
-grep -qx 'GET https://api.stg.puenteoriente.com.ar/version' "$work/fake/site" && [ "$(grep -c /version "$work/fake/site")" = 1 ] \
+grep -qx 'GET https://api.staging.puenteoriente.com.ar/version' "$work/fake/site" && [ "$(grep -c /version "$work/fake/site")" = 1 ] \
   && ok 'health: staging lee /version con el basic auth (a la primera)' || fail "health: staging no leyó /version con el basic auth: $(tail -2 "$work/out")"
 
 reset_fake "$prod_env" v1.0.0

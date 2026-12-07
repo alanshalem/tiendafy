@@ -73,7 +73,7 @@ export const PLATAFORMA = {
             rows: [
               ['Tu máquina', 'Escribir y probar código', 'Nada: es tuya'],
               [
-                'Staging (stg.tudominio)',
+                'Staging (staging.tudominio)',
                 'Probar como si fuera real, antes de publicar',
                 'Nada: los datos son de mentira y el dinero no existe',
               ],
@@ -714,10 +714,10 @@ export const PLATAFORMA = {
               ['A (comodín)', '*.TUDOMINIO', 'Los subdominios de todas las tiendas'],
               ['A', 'api.TUDOMINIO', 'La API: webhooks, OAuth, emails'],
               ['A', 'admin.TUDOMINIO', 'El panel'],
-              ['A', 'stg.TUDOMINIO', 'Lo mismo, del lado de staging'],
-              ['A (comodín)', '*.stg.TUDOMINIO', 'Las tiendas de staging'],
-              ['A', 'api.stg.TUDOMINIO', 'La API de staging'],
-              ['A', 'admin.stg.TUDOMINIO', 'El panel de staging'],
+              ['A', 'staging.TUDOMINIO', 'Lo mismo, del lado de staging'],
+              ['A (comodín)', '*.staging.TUDOMINIO', 'Las tiendas de staging'],
+              ['A', 'api.staging.TUDOMINIO', 'La API de staging'],
+              ['A', 'admin.staging.TUDOMINIO', 'El panel de staging'],
               ['CNAME', 'dominio del comercio', 'Lo crea el dueño del dominio, en su proveedor'],
             ],
           },
@@ -739,7 +739,7 @@ export const PLATAFORMA = {
             items: [
               {
                 term: 'Borde',
-                def: 'Un solo Caddy para todo el servidor, con los puertos 80 y 443. Reparte por dominio: lo que llega a tudominio va a producción, lo que llega a stg.tudominio va a staging, y lo de otros sistemas de la máquina, a cada uno. Las aplicaciones solo escuchan adentro del servidor.',
+                def: 'Un solo Caddy para todo el servidor, con los puertos 80 y 443. Reparte por dominio: lo que llega a tudominio va a producción, lo que llega a staging.tudominio va a staging, y lo de otros sistemas de la máquina, a cada uno. Las aplicaciones solo escuchan adentro del servidor.',
               },
               {
                 term: 'Producción',

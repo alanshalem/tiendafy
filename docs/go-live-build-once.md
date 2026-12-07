@@ -133,7 +133,7 @@ proyecto → *Environments*; por la API, `environment.create` con `projectId` y
 
    ```bash
    APP_ENV=staging
-   STACK_DOMAIN=stg.puenteoriente.com.ar
+   STACK_DOMAIN=staging.puenteoriente.com.ar
    PRIMARY_STORE_SUBDOMAIN=puenteoriente
    BRAND_NAME=Puente Oriente (staging)
    POSTGRES_PASSWORD=<nueva: openssl rand -base64 32>
@@ -150,7 +150,7 @@ proyecto → *Environments*; por la API, `environment.create` con `projectId` y
    WEB_PORT=3901
    ADMIN_PORT=8091
    MEDIA_ENDPOINT=<R2 de staging>
-   MEDIA_PUBLIC_BASE_URL=https://img.stg.puenteoriente.com.ar
+   MEDIA_PUBLIC_BASE_URL=https://img.staging.puenteoriente.com.ar
    MEDIA_ACCESS_KEY=<token SOLO sobre los buckets -stg>
    MEDIA_SECRET_KEY=<…>
    MEDIA_BUCKET=tiendafy-stg-media
@@ -193,10 +193,10 @@ En la zona `puenteoriente.com.ar` (DNS-only, como producción):
 
 | Tipo | Nombre | Contenido |
 | --- | --- | --- |
-| A | `stg` | `31.97.166.27` |
-| CNAME | `*.stg` | `stg.puenteoriente.com.ar` |
+| A | `staging` | `31.97.166.27` |
+| CNAME | `*.staging` | `staging.puenteoriente.com.ar` |
 
-Quedan `stg.…`, `api.stg.…`, `admin.stg.…` y cada tienda `*.stg.…`. El
+Quedan `staging.…`, `api.staging.…`, `admin.staging.…` y cada tienda `*.staging.…`. El
 certificado comodín sale por DNS-01 (Cloudflare), como producción.
 
 ## 5. El borde de staging (basic auth y noindex)
@@ -210,8 +210,8 @@ los de producción con los puertos de staging, **basic auth** y **noindex**
 
 - El basic auth deja pasar el `OPTIONS`: el navegador manda el preflight de
   CORS siempre sin credenciales, y un `401` ahí rompe cada llamada del panel y
-  de la tienda a `api.stg`. Quien prueba en el navegador abre una vez
-  `https://api.stg.puenteoriente.com.ar/health` con el usuario de staging, para
+  de la tienda a `api.staging`. Quien prueba en el navegador abre una vez
+  `https://api.staging.puenteoriente.com.ar/health` con el usuario de staging, para
   que el navegador lo recuerde también para la API.
 - El usuario y el hash no están en el repo: van en
   `sites/tiendafy.staging.users` (ignorado por git), una línea
@@ -232,8 +232,8 @@ docker exec edge-caddy caddy reload --config /etc/caddy/Caddyfile --adapter cadd
 
 El usuario y la contraseña van al archivo de contraseñas y al secreto
 `STAGING_BASIC_AUTH` de GitHub (`usuario:contraseña`). Para volver atrás: sacar
-los dos archivos y el mismo `reload`. Los certificados de `stg`, `*.stg`,
-`api.stg` y `admin.stg` salen solos por DNS-01 en el primer reload.
+los dos archivos y el mismo `reload`. Los certificados de `staging`, `*.staging`,
+`api.staging` y `admin.staging` salen solos por DNS-01 en el primer reload.
 
 Sin credenciales, staging responde `401` esté la app arriba o caída: por eso
 el health check del workflow manda `STAGING_BASIC_AUTH` y exige `200`. Con un
@@ -248,7 +248,7 @@ valor, el workflow hace skip limpio en vez de fallar rojo). GitHub → Settings
 | Variable (`gh variable set`) | Valor |
 | --- | --- |
 | `DOKPLOY_URL` | el panel de Dokploy con `https://`, sin barra final |
-| `SITE_URL_STAGING` | `https://api.stg.puenteoriente.com.ar` |
+| `SITE_URL_STAGING` | `https://api.staging.puenteoriente.com.ar` |
 | `SITE_URL_PRODUCTION` | `https://api.puenteoriente.com.ar` |
 | `DOKPLOY_COMPOSE_ID_STAGING` | el composeId de staging |
 | `DOKPLOY_COMPOSE_ID_PRODUCTION` | `1_ZnTgxPKmFZuTuLZDuv9` |
@@ -553,7 +553,7 @@ Environment de staging.
 | IA | claves por tienda | `ai_provider_credentials` se borra; `AI_DISABLED=true` apaga todo |
 | Analítica y ads (GA4, Google Ads, Pixel, Clarity) | `tracking_settings` por tienda | apagado y sin IDs |
 
-Los webhooks de staging llegan a `api.stg.…`: no se cruzan con producción.
+Los webhooks de staging llegan a `api.staging.…`: no se cruzan con producción.
 
 ## 14. Qué fijan las guardas
 
@@ -570,5 +570,6 @@ cortando en la primera que falla:
 | `refresh-staging.test.sh` | Los frenos de `refresh-staging.sh` (los de `infra/staging-guard.sh`), el orden y que el dump no quede tirado |
 | `staging-admin-password.test.sh` | Los mismos frenos en `staging-admin-password.sh`, que la contraseña no pase por un argumento ni salga por pantalla y que el hash sea un V3 de Identity que verifica |
 | `edge-staging.test.sh` | Que cada sitio de `tiendafy.staging.caddy` tenga basic auth (menos el `OPTIONS`) y noindex, los puertos de staging, ningún hash en el repo y que cargue después de `tiendafy.caddy` |
+| `staging-hostnames.test.sh` | Que todo host de staging sea `staging.<dominio>` o cuelgue de él: ningún archivo versionado nombra el viejo `stg` como host, y los sitios del borde, `STACK_DOMAIN`, `MEDIA_PUBLIC_BASE_URL`, `SITE_URL_STAGING` y el DNS de staging empiezan con `staging.` |
 | `anonymize-pii.test.sh`, `anonymize-db.test.sh` | El anonimizador contra el esquema y contra una base de verdad |
 | `test-infra.test.sh` | Que el runner corte en la primera guarda rota |

@@ -56,6 +56,9 @@ public class SubdomainTests
     [InlineData("admin")]
     [InlineData("api")]
     [InlineData("checkout")]
+    [InlineData("staging")]   // staging.<dominio> es el sitio de staging
+    [InlineData("Staging")]
+    [InlineData("stg")]       // el nombre viejo de staging
     public void Create_WithReservedValue_Fails(string value)
     {
         var result = Subdomain.Create(value);

@@ -535,7 +535,7 @@ docker-compose.stack.yml --env-file .env.prod logs -f api`.
   pide la 18 desde el 15-oct. Si todavía no se migró, el próximo
   `./infra/deploy.sh prod …` se frena y pide correr antes
   `./infra/pg-upgrade.sh prod` (ver [despliegue.md](./despliegue.md#cambiar-de-major-de-postgres-16--18)).
-- **Staging** (`stg.puenteoriente.com.ar`): cuando haga falta. Los puertos ya
+- **Staging** (`staging.puenteoriente.com.ar`): cuando haga falta. Los puertos ya
   están separados en `.env.staging.example`.
 - **Sentry**, apps de **Meta / X / Mercado Libre**, clave de **IA**: se
   completan en `.env.prod` cuando los tengas, y `./infra/deploy.sh prod <tag>`
