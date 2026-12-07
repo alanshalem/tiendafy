@@ -1,11 +1,11 @@
 # Dependabot: PRs automáticos ante CVEs y updates de dependencias.
-# Agrupados por semana para no inundar; security updates salen al toque igual.
+# Agrupados por mes: cada PR corre el CI completo (~24 min) y los minutos de Actions son finitos; los security updates salen al toque igual.
 version: 2
 updates:
   - package-ecosystem: npm # pnpm workspace (lee pnpm-lock.yaml)
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     # pnpm 12 rechaza paquetes publicados hace <24 h (guard de supply chain,
     # minimumReleaseAge). El cooldown hace que Dependabot solo proponga
     # versiones con al menos 2 días de maduración — sin PRs rojos por eso.
@@ -46,7 +46,7 @@ updates:
   - package-ecosystem: nuget
     directory: /backend
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       nuget-minor-patch:
         update-types: [minor, patch]
@@ -60,16 +60,16 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
 
   - package-ecosystem: docker
     directory: /backend
     schedule:
-      interval: weekly
+      interval: monthly
   - package-ecosystem: docker
     directory: /storefront
     schedule:
-      interval: weekly
+      interval: monthly
     ignore:
       # El salto de major de Node se hace a mano y junto con .node-version
       # (CI y desarrollo): si no, producción corre una versión que nadie probó.
@@ -78,7 +78,7 @@ updates:
   - package-ecosystem: docker
     directory: /admin
     schedule:
-      interval: weekly
+      interval: monthly
     ignore:
       - dependency-name: node
         update-types: [version-update:semver-major]
@@ -87,14 +87,14 @@ updates:
   - package-ecosystem: docker
     directory: /infra/edge
     schedule:
-      interval: weekly
+      interval: monthly
 
   # Imágenes de terceros de los compose (Postgres, rclone, MinIO). Las nuestras
   # van con ${REGISTRY}/${TAG} y las fija deploy.sh, no Dependabot.
   - package-ecosystem: docker-compose
     directory: /infra/docker
     schedule:
-      interval: weekly
+      interval: monthly
     ignore:
       # El salto de major de Postgres necesita infra/pg-upgrade.sh (dump y
       # restore), y CI tiene que subir junto (servicio postgres de los workflows).
