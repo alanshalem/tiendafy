@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Guarda de las imágenes de runtime (admin y storefront): el escaneo de Trivy del
+# Guarda de las imágenes de runtime (api, admin y storefront): el escaneo de Trivy del
 # CI frena la publicación con cualquier CRITICAL/HIGH con arreglo, así que la
 # etapa final de cada Dockerfile tiene que:
-#   - tomar los parches de seguridad de Alpine al construirse (apk upgrade): las
-#     imágenes base salen con paquetes atrasados (busybox, OpenSSL, curl, musl…);
+#   - tomar los parches de seguridad del sistema al construirse (apk upgrade en
+#     Alpine, apt-get upgrade en la api, que es Ubuntu): las imágenes base salen
+#     con paquetes atrasados (busybox, OpenSSL, curl, musl…);
+#   - volver a correr sin privilegios después de actualizar;
 #   - en el storefront, no llevar npm, npx, corepack ni yarn: el runtime solo
 #     corre `node storefront/server.js`, y el npm que trae la imagen de node
 #     arrastra node-tar con sus CVE.
@@ -24,6 +26,15 @@ final_stage() { awk '/^FROM /{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}' "
 
 admin="$(final_stage "$repo/admin/Dockerfile")"
 storefront="$(final_stage "$repo/storefront/Dockerfile")"
+api="$(final_stage "$repo/backend/Dockerfile")"
+
+grep -q 'apt-get upgrade -y' <<<"$api" \
+  && ok 'api: la etapa final toma los parches de Ubuntu' || fail 'api: falta apt-get upgrade en la etapa final'
+# El upgrade corre como root (el USER de la base) y la etapa termina en el usuario app.
+awk '/apt-get upgrade/{u=NR} /^USER /{s=NR} END{exit !(u && s > u)}' <<<"$api" \
+  && ok 'api: actualiza antes de pasar al usuario sin privilegios' || fail 'api: el apt-get upgrade tiene que ir antes del USER'
+grep -q '^USER \$APP_UID' <<<"$api" \
+  && ok 'api: sigue corriendo como el usuario app (APP_UID)' || fail 'api: la etapa final no termina en USER $APP_UID'
 
 grep -q 'apk upgrade --no-cache' <<<"$admin" \
   && ok 'admin: la etapa final toma los parches de Alpine' || fail 'admin: falta apk upgrade en la etapa final'

@@ -17,8 +17,12 @@ WORKDIR /app
 # QuestPDF/SkiaSharp (PDFs de facturas) necesita fontconfig + una fuente en
 # Linux. libgssapi-krb5-2: Npgsql la busca al conectar y, si falta, ensucia
 # el log con "Cannot load library libgssapi_krb5.so.2" en cada arranque.
+# Antes, las actualizaciones de seguridad del sistema (apt-get upgrade): la
+# imagen base sale con paquetes atrasados (OpenSSL, por ejemplo) y el escaneo
+# de Trivy del CI frena cualquier CRITICAL/HIGH que ya tenga arreglo.
 # Un solo RUN + limpieza de listas de apt = una capa chica.
 RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends libfontconfig1 fonts-liberation libgssapi-krb5-2 \
  && rm -rf /var/lib/apt/lists/*
 # /keys (DataProtection) ya del usuario de la app: el volumen nuevo hereda el
