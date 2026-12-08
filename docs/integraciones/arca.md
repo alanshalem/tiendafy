@@ -393,9 +393,15 @@ La decisión fue la más angosta que no depende de la imagen: el handler de ARCA
 (desarrollo) la política no existe y decide SChannel; homologación negocia
 ECDHE igual.
 
-Si ARCA cambia la configuración de `servicios1`, se repite con
-`openssl s_client` desde la imagen de runtime (como root, instalando `openssl`
-con apt) y con un `SslStream` publicado para `linux-x64`.
+Repetido el 7-dic-2026 con la imagen de .NET 11 (`mcr.microsoft.com/dotnet/aspnet:11.0`,
+**Ubuntu 26.04** con OpenSSL 3.5.5, tampoco trae `SECLEVEL` ni `CipherString`):
+los mismos resultados con `openssl s_client`. `servicios1` sigue fallando con
+la lista por defecto (`dh key too small`) y negocia ECDHE-RSA-AES256-GCM-SHA384
+con solo ECDHE; los otros cinco, ECDHE con cualquiera de las dos.
+
+Si ARCA cambia la configuración de `servicios1`, o cambia la imagen de
+runtime, se repite con `openssl s_client` desde esa imagen (como root,
+instalando `openssl` con apt) y con un `SslStream` publicado para `linux-x64`.
 
 ## Cómo probar
 

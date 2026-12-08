@@ -1,4 +1,4 @@
-# ADR 0001: Monolito Modular en .NET 10 LTS
+# ADR 0001: Monolito Modular en .NET 11
 
 **Date**: 2026-06-11
 **Status**: Accepted, salvo el host Worker con RabbitMQ y Hangfire: lo reemplazó [0005](./0005-segundo-plano-con-polling-a-postgres.md)
@@ -6,9 +6,14 @@
 
 ## Estado (15-oct-2026)
 
-**Vigente e implementado**: un solo proceso ASP.NET Core sobre .NET 10 con EF
+**Vigente e implementado**: un solo proceso ASP.NET Core sobre .NET 11 con EF
 Core y Npgsql, en producción desde el 13-oct-2026. Lo que el texto de abajo
 dice y hoy no es así:
+
+- **Versión**: arrancó en .NET 10 LTS y en diciembre de 2026 pasó a .NET 11
+  (EF Core y Npgsql 11), como el resto de los sistemas de la empresa. .NET 11
+  no es LTS sino STS: el salto siguiente es .NET 12, antes de que .NET 11
+  pierda soporte.
 
 - **Contexto de negocio**: no es un SaaS para merchants de LATAM. Es la
   plataforma de una importadora (cking.com.ar) con varias tiendas propias; la
@@ -44,7 +49,7 @@ Opciones evaluadas:
 
 ## Decision
 
-Backend monolito modular en **C# / .NET 10 LTS** con ASP.NET Core, EF Core, Hangfire.
+Backend monolito modular en **C# / .NET 11** (arrancó en .NET 10 LTS; ver Estado) con ASP.NET Core, EF Core, Hangfire.
 
 ### Arquitectura
 

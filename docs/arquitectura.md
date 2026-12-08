@@ -27,7 +27,7 @@ flowchart TB
     end
 
     subgraph Stack["infra/docker/docker-compose.stack.yml (mismo archivo para prod y staging)"]
-        API["api :5080<br/>.NET 10 — monolito modular<br/>+ workers en segundo plano"]
+        API["api :5080<br/>.NET 11 — monolito modular<br/>+ workers en segundo plano"]
         SF["storefront :3000<br/>Next.js 16"]
         AD["admin :8090<br/>SPA estática (nginx)"]
         PG[("postgres 18<br/>volumen pgdata18")]

@@ -9,7 +9,7 @@ octubre de 2026.
 
 | Pieza      | Stack                                                       | Carpeta       |
 | ---------- | ----------------------------------------------------------- | ------------- |
-| API        | .NET 10, monolito modular (minimal APIs, EF Core, Postgres) | `backend/`    |
+| API        | .NET 11, monolito modular (minimal APIs, EF Core, Postgres) | `backend/`    |
 | Panel      | React 19 + Vite (SPA)                                       | `admin/`      |
 | Tienda     | Next.js 16 (SSR, resuelve la tienda por host)               | `storefront/` |
 | Compartido | Paquetes pnpm (`@tiendafy/types`, `ui`, `design-system`)    | `shared/`     |
@@ -18,7 +18,7 @@ octubre de 2026.
 
 ## Arranque rápido (desarrollo)
 
-Requisitos: Docker, .NET 10 SDK, Node 26 (versión exacta en `.node-version`) y
+Requisitos: Docker, .NET 11 SDK, Node 26 (versión exacta en `.node-version`) y
 pnpm (`npm install -g pnpm`; se ajusta solo a la versión de `packageManager`
 en `package.json`).
 
