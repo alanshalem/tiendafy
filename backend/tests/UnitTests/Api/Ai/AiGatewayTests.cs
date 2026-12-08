@@ -483,6 +483,7 @@ public sealed class AiGatewayTests
         { "google-400-otro", "Ai.Rejected" },
         { "anthropic-400-saldo", "Ai.ProviderAuth" },
         { "anthropic-400-largo", "Ai.Rejected" },
+        { "anthropic-400-tipo-ilegible", "Ai.Rejected" },
         { "anthropic-datos-invalidos", "Ok" },
         { "openai-401", "Ai.ProviderAuth" },
         { "openai-429", "Ok" },
@@ -509,17 +510,22 @@ public sealed class AiGatewayTests
         "anthropic-red" => new AnthropicIOException("red", new HttpRequestException("red")),
         "google-400-clave" => new Google.GenAI.ClientError("API key not valid. Please pass a valid API key.", 400, "INVALID_ARGUMENT", null),
         "google-400-otro" => new Google.GenAI.ClientError("The input token count exceeds the maximum.", 400, "INVALID_ARGUMENT", null),
+        // El SDK lee el tipo (Type) del cuerpo: alcanza con el cuerpo como lo manda Anthropic.
         "anthropic-400-saldo" => new AnthropicBadRequestException(new HttpRequestException("400"))
         {
             StatusCode = HttpStatusCode.BadRequest,
-            ErrorType = Anthropic.Models.ErrorType.InvalidRequestError,
             ResponseBody = """{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}""",
         },
         "anthropic-400-largo" => new AnthropicBadRequestException(new HttpRequestException("400"))
         {
             StatusCode = HttpStatusCode.BadRequest,
-            ErrorType = Anthropic.Models.ErrorType.InvalidRequestError,
             ResponseBody = """{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens > 200000 maximum"}}""",
+        },
+        // Un cuerpo con un tipo que no es texto: leer el tipo tira, y clasificar no puede tirar.
+        "anthropic-400-tipo-ilegible" => new AnthropicBadRequestException(new HttpRequestException("400"))
+        {
+            StatusCode = HttpStatusCode.BadRequest,
+            ResponseBody = """{"type":"error","error":{"type":5,"message":"prompt is too long"}}""",
         },
         "anthropic-datos-invalidos" => new AnthropicInvalidDataException("respuesta ilegible", new FormatException()),
         "openai-401" => OpenAi(401, """{"error":{"code":"invalid_api_key"}}"""),

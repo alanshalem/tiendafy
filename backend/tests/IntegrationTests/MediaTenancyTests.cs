@@ -51,9 +51,10 @@ public sealed class MediaTenancyTests
 
         await a.ExpectOkAsync(HttpMethod.Delete, "/api/v1/products");
 
+        // Sin la query: AWSSDK.S3 suma ?x-id=DeleteObject al pedido; el objeto es la ruta.
         var deleted = _factory.ExternalHttp.SentTo(Bucket)
             .Where(r => r.Method == HttpMethod.Delete)
-            .Select(r => r.Uri.ToString())
+            .Select(r => r.Uri.GetLeftPart(UriPartial.Path))
             .ToList();
         Assert.Contains(photoOfA, deleted);
         Assert.DoesNotContain(photoOfB, deleted);

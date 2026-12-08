@@ -297,7 +297,7 @@ public sealed class AiGateway(
         {
             var failure = e switch
             {
-                AnthropicApiException a => ByStatus((int)a.StatusCode, $"{a.ErrorType} {a.ResponseBody}"),
+                AnthropicApiException a => ByStatus((int)a.StatusCode, $"{AnthropicType(a)} {a.ResponseBody}"),
                 AnthropicIOException => AiFailure.Transient,
                 // Status 0 (Google y OpenAI/Groq): no hubo respuesta; lo resuelve la segunda pasada.
                 Google.GenAI.ApiException { StatusCode: not 0 } g => ByStatus(g.StatusCode, $"{g.Status} {g.Message}"),
@@ -367,6 +367,23 @@ public sealed class AiGateway(
         catch (InvalidOperationException)
         {
             // El cuerpo no se bufereó: alcanza con el mensaje.
+            return "";
+        }
+    }
+
+    /// <summary>
+    /// El tipo de error de Anthropic (<c>error.type</c> del cuerpo, como lo manda la API), o vacío si
+    /// el cuerpo no lo trae. El SDK lo lee del JSON al pedirlo y tira si viene con otra forma:
+    /// clasificar una falla no puede tirar.
+    /// </summary>
+    private static string AnthropicType(AnthropicApiException a)
+    {
+        try
+        {
+            return a.Type?.Raw() ?? "";
+        }
+        catch (Exception e) when (e is InvalidOperationException or AnthropicInvalidDataException or System.Text.Json.JsonException)
+        {
             return "";
         }
     }

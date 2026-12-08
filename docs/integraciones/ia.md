@@ -170,6 +170,10 @@ proveedor o una falla del cuerpo es 503. Los códigos (`Ai.Disabled`,
 `Ai.TaskNotConfigured`, `Ai.BudgetExceeded`, `Ai.ProviderAuth`, `Ai.Failed`…)
 están en `AiErrors.cs`. Los SDK no reintentan por su cuenta (`MaxRetries = 0` y
 equivalentes en `AiChatClientFactory`): el único reintento es el respaldo.
+Google queda fijo en la versión `v1beta` de la API (`ApiVersion` en
+`AiChatClientFactory`): desde `Google.GenAI` 2.0 el SDK usa `v1` por defecto, que
+no tiene todos los modelos. Pasar a `v1` es un cambio a propósito, probando los
+modelos de Google del catálogo.
 
 El tope (la reserva), el corte por fallas, la concurrencia y los cupos viven en
 memoria y suponen **una sola instancia** de la API: con dos réplicas cada una

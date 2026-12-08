@@ -55,9 +55,15 @@ public sealed class AiChatClientFactory : IAiChatClientFactory
     }
 
     // Sin RetryOptions Google ya hace un solo intento; se fija igual por si cambia el default del SDK.
+    // La versión de la API también queda fija: desde Google.GenAI 2.0 el default es v1, que no tiene
+    // todos los modelos ni todo lo que usa el gateway. Se cambia a mano, probando los modelos del catálogo.
     private Google.GenAI.Client Google(string apiKey)
     {
-        var http = new Google.GenAI.Types.HttpOptions { RetryOptions = new Google.GenAI.Types.HttpRetryOptions { Attempts = 1 } };
+        var http = new Google.GenAI.Types.HttpOptions
+        {
+            ApiVersion = "v1beta",
+            RetryOptions = new Google.GenAI.Types.HttpRetryOptions { Attempts = 1 },
+        };
         return _handler is null
             ? new Google.GenAI.Client(apiKey: apiKey, httpOptions: http)
             : new Google.GenAI.Client(apiKey: apiKey, httpOptions: http,

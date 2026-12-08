@@ -34,11 +34,13 @@ public sealed class AiChatClientFactoryTests
     {
         public int Requests;
         public string? Host;
+        public string? Path;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref Requests);
             Host = request.RequestUri?.Host;
+            Path = request.RequestUri?.AbsolutePath;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
             {
                 Content = new StringContent("""{"error":{"message":"caído"}}""", Encoding.UTF8, "application/json"),
@@ -63,5 +65,19 @@ public sealed class AiChatClientFactoryTests
         Assert.Equal(1, handler.Requests);
         // Fijar las opciones de reintento no cambia a dónde va el pedido.
         Assert.Equal(host, handler.Host);
+    }
+
+    [Fact]
+    public async Task Google_sigue_en_la_version_v1beta_de_la_API()
+    {
+        // Desde Google.GenAI 2.0 el SDK usa v1 por defecto, y v1 no tiene todos los modelos ni todo
+        // lo que usa el gateway. La versión queda fija en código: actualizar el SDK no la cambia.
+        var handler = new Always503();
+        var model = AiModelCatalog.CheapestOf(AiProvider.Google);
+        using var client = new AiChatClientFactory(handler).Create(AiProvider.Google, "sk-test-123456", model.Id, 16);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => client.GetResponseAsync([new ChatMessage(ChatRole.User, "hola")]));
+
+        Assert.StartsWith("/v1beta/", handler.Path, StringComparison.Ordinal);
     }
 }
