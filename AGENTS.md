@@ -12,7 +12,7 @@ propias (por rubro). En producción desde el 13-oct-2026.
 
 | Carpeta | Qué hay |
 |---|---|
-| `backend/` | API .NET 10, monolito modular: `src/Api` (endpoints y orquestación), `src/Modules/<Módulo>` (dominio, persistencia), `src/SharedKernel*`, `tests/` |
+| `backend/` | API .NET 11, monolito modular: `src/Api` (endpoints y orquestación), `src/Modules/<Módulo>` (dominio, persistencia), `src/SharedKernel*`, `tests/` |
 | `admin/` | Panel del comercio: Vite + React 19 + React Query (puerto 5173) |
 | `storefront/` | Tiendas: Next.js 16 App Router, multi-tienda por host (puerto 3000) |
 | `shared/` | `@tiendafy/types` (contratos, registro de secciones), `@tiendafy/ui` (componentes) y `@tiendafy/design-system` (tokens y preset de Tailwind) |
@@ -20,7 +20,7 @@ propias (por rubro). En producción desde el 13-oct-2026.
 | `infra/` | Compose de producción/staging, Caddy, `deploy.sh`, backups |
 
 API en dev: `http://localhost:5080`. Versiones: Node 26 (`.node-version`),
-pnpm 12 (`packageManager`), Postgres 18, .NET 10.
+pnpm 12 (`packageManager`), Postgres 18, .NET 11.
 
 ## Idioma
 

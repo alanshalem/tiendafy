@@ -31,9 +31,9 @@ command -v docker >/dev/null 2>&1 || fail "Docker no encontrado. https://docs.do
 docker info >/dev/null 2>&1 || fail "Docker instalado pero el daemon no responde."
 ok "Docker"
 
-command -v dotnet >/dev/null 2>&1 || fail ".NET SDK no encontrado. https://dotnet.microsoft.com/download/dotnet/10.0"
+command -v dotnet >/dev/null 2>&1 || fail ".NET SDK no encontrado. https://dotnet.microsoft.com/download/dotnet/11.0"
 DOTNET_VERSION="$(dotnet --version)"
-[[ "$DOTNET_VERSION" == 10.* ]] || fail ".NET 10 requerido, encontrado $DOTNET_VERSION"
+[[ "$DOTNET_VERSION" == 11.* ]] || fail ".NET 11 requerido, encontrado $DOTNET_VERSION"
 ok ".NET SDK $DOTNET_VERSION"
 
 # La versión la fija .node-version (la misma que usan CI y las imágenes).

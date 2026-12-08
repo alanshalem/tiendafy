@@ -3,7 +3,7 @@
   Setup completo de Tiendafy para desarrollo local (Windows).
 
 .DESCRIPTION
-  1. Verifica prerequisitos (Docker, .NET 10, Node de .node-version, pnpm)
+  1. Verifica prerequisitos (Docker, .NET 11, Node de .node-version, pnpm)
   2. Levanta infraestructura con Docker Compose (Postgres, MinIO)
   3. Instala dependencias del workspace pnpm
   4. Compila el backend y corre los tests
@@ -49,11 +49,11 @@ if ($LASTEXITCODE -ne 0) {
 Write-Ok "Docker"
 
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
-    Fail ".NET SDK no encontrado. Instalar .NET 10: https://dotnet.microsoft.com/download/dotnet/10.0"
+    Fail ".NET SDK no encontrado. Instalar .NET 11: https://dotnet.microsoft.com/download/dotnet/11.0"
 }
 $dotnetVersion = dotnet --version
-if (-not $dotnetVersion.StartsWith('10.')) {
-    Fail ".NET 10 requerido, encontrado $dotnetVersion"
+if (-not $dotnetVersion.StartsWith('11.')) {
+    Fail ".NET 11 requerido, encontrado $dotnetVersion"
 }
 Write-Ok ".NET SDK $dotnetVersion"
 

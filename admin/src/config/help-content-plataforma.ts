@@ -210,7 +210,7 @@ export const PLATAFORMA = {
                 'Corre la base de datos y el almacenamiento sin instalarlos en tu máquina',
                 'docker info responde',
               ],
-              ['SDK de .NET 10', 'Compila y corre la API', 'dotnet --version'],
+              ['SDK de .NET 11', 'Compila y corre la API', 'dotnet --version'],
               [
                 'Node 26',
                 'Corre el panel y las tiendas. pnpm 12, el instalador de paquetes, lo instala el setup si falta (la versión exacta la fija package.json)',
