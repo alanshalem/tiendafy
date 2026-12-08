@@ -56,9 +56,9 @@ public sealed class CatalogDbContext : DbContext, IUnitOfWork
         spec.Property(d => d.Type).HasConversion<string>().HasMaxLength(20);
         // La clave identifica al campo en filtros y links: única por tienda.
         spec.HasIndex(d => new { d.TenantId, d.Key }).IsUnique();
-        spec.Property<List<string>>("_options").HasColumnName("options");
+        spec.PrimitiveCollection<List<string>>("_options").HasColumnName("options");
         spec.Ignore(d => d.Options);
-        spec.Property<List<Guid>>("_categoryIds").HasColumnName("category_ids");
+        spec.PrimitiveCollection<List<Guid>>("_categoryIds").HasColumnName("category_ids");
         spec.Ignore(d => d.CategoryIds);
 
         kit.ToTable("kit_components");
@@ -97,7 +97,7 @@ public sealed class CatalogDbContext : DbContext, IUnitOfWork
         search.HasKey(s => s.TenantId);
         search.Property(s => s.TenantId).HasConversion(id => id.Value, v => TenantId.From(v));
         search.HasQueryFilter(s => FilterByTenant && s.TenantId == CurrentTenant);
-        search.Property<List<string>>("_synonymGroups").HasColumnName("synonym_groups");
+        search.PrimitiveCollection<List<string>>("_synonymGroups").HasColumnName("synonym_groups");
         search.Ignore(s => s.SynonymGroups);
 
         var query = modelBuilder.Entity<SearchQueryStat>();

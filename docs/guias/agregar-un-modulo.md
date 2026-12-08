@@ -32,6 +32,10 @@ unitarios (`backend/tests/UnitTests/Architecture/`):
 - `TenantQueryFilterTests`: toda entidad con `TenantId`, en todos los
   DbContext que alcanza la Api, tiene filtro global de tienda. Una excepción
   se declara en `SinFiltroAProposito` con su motivo.
+- `PrimitiveCollectionTests`: una lista guardada como array de Postgres
+  (`uuid[]`, `text[]`) se configura con `PrimitiveCollection(...)`, no con
+  `Property(...)`. Desde EF Core 11, `Property` la deja como columna escalar y
+  los `Contains`/`Any` sobre ella dejan de traducirse a SQL.
 
 ## Receta (módulo simple, espejo de `Support`)
 

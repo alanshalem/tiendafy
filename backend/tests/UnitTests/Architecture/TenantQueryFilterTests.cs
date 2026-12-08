@@ -48,7 +48,7 @@ public sealed class TenantQueryFilterTests
             + "activa). Se escribe y se lee siempre con el tenant explícito.",
     };
 
-    private static IEnumerable<Type> ContextTypes()
+    internal static IEnumerable<Type> ContextTypes()
     {
         // Los contextos viven en los .Infrastructure de cada módulo; se llega a
         // todos por el grafo de referencias de la Api, que es quien los compone.
@@ -70,7 +70,7 @@ public sealed class TenantQueryFilterTests
     /// scope (los contextos aceptan `ITenantContext? tenant = null`). Alcanza
     /// para construir el modelo: no se abre ninguna conexión.
     /// </summary>
-    private static DbContext Instantiate(Type contextType)
+    internal static DbContext Instantiate(Type contextType)
     {
         var options = typeof(ModuleDb)
             .GetMethod(nameof(ModuleDb.DesignTimeOptions))!

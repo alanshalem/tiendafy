@@ -98,7 +98,7 @@ public sealed class PaymentsDbContext : DbContext
         payway.Property(c => c.PrivateKeyEncrypted).HasColumnType("text").IsRequired();
         payway.Property(c => c.BaseUrlOverride).HasMaxLength(200);
         payway.Property(c => c.EstablishmentName).HasMaxLength(60);
-        payway.Property<List<int>>("_installmentOptions").HasColumnName("installment_options");
+        payway.PrimitiveCollection<List<int>>("_installmentOptions").HasColumnName("installment_options");
         payway.Ignore(c => c.InstallmentOptions);
 
         var attempt = modelBuilder.Entity<PaywayPaymentAttempt>();

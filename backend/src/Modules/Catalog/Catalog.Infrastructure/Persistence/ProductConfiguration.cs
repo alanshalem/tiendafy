@@ -37,7 +37,7 @@ public sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
         builder.Property(p => p.CreatedAtUtc);
 
         // Categorías como uuid[] de Postgres, vía backing field.
-        builder.Property<List<Guid>>("_categoryIds").HasColumnName("category_ids");
+        builder.PrimitiveCollection<List<Guid>>("_categoryIds").HasColumnName("category_ids");
         builder.Ignore(p => p.CategoryIds);
 
         builder.Ignore(p => p.DomainEvents);
@@ -51,7 +51,7 @@ public sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
             options.Property(o => o.Name).HasMaxLength(50).IsRequired();
 
             // Lista de valores como text[] de Postgres, vía backing field.
-            options.Property<List<string>>("_values").HasColumnName("values");
+            options.PrimitiveCollection<List<string>>("_values").HasColumnName("values");
             options.Ignore(o => o.Values);
         });
 
@@ -105,7 +105,7 @@ public sealed class VariantConfiguration : IEntityTypeConfiguration<Variant>
         builder.Property(v => v.Sku).HasMaxLength(64).IsRequired();
         builder.HasIndex(v => v.Sku);
 
-        builder.Property<List<string>>("_optionValues").HasColumnName("option_values");
+        builder.PrimitiveCollection<List<string>>("_optionValues").HasColumnName("option_values");
         builder.Ignore(v => v.OptionValues);
 
         builder.ComplexProperty(v => v.Price, price =>
