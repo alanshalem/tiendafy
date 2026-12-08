@@ -59,20 +59,31 @@ public sealed class PanelTwoFactor(UserManager<AppUser> users, IMemoryCache cach
     /// <summary>
     /// La identidad de la cookie intermedia (contraseña ya validada, falta el
     /// código). Es la que lee <c>SignInManager.GetTwoFactorAuthenticationUserAsync</c>:
-    /// el id del usuario en <see cref="ClaimTypes.Name"/>.
+    /// el id del usuario en <see cref="ClaimTypes.Name"/> y el sello de seguridad.
+    /// Desde .NET 11, Identity compara ese sello con el de la base antes de
+    /// aceptar el código: sin él la cookie no sirve, y con él un cambio de
+    /// contraseña entre los dos pasos invalida el paso intermedio.
     /// </summary>
-    public static ClaimsPrincipal PendingPrincipal(AppUser user) =>
-        new(new ClaimsIdentity([new Claim(ClaimTypes.Name, user.Id.ToString())], IdentityConstants.TwoFactorUserIdScheme));
+    public static Task<ClaimsPrincipal> PendingPrincipalAsync(SignInManager<AppUser> signIn, AppUser user) =>
+        PendingAsync(signIn, user, setup: false);
 
     /// <summary>
     /// La identidad del paso intermedio de quien pasó la contraseña pero tiene
     /// que configurar la verificación para entrar. Es la misma cookie que la
     /// del código, con una marca: solo la aceptan los endpoints de configurarla.
     /// </summary>
-    public static ClaimsPrincipal PendingSetupPrincipal(AppUser user) =>
-        new(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, user.Id.ToString()), new Claim(SetupClaim, "1")],
-            IdentityConstants.TwoFactorUserIdScheme));
+    public static Task<ClaimsPrincipal> PendingSetupPrincipalAsync(SignInManager<AppUser> signIn, AppUser user) =>
+        PendingAsync(signIn, user, setup: true);
+
+    private static async Task<ClaimsPrincipal> PendingAsync(SignInManager<AppUser> signIn, AppUser user, bool setup)
+    {
+        List<Claim> claims = [new(ClaimTypes.Name, user.Id.ToString())];
+        if (signIn.UserManager.SupportsUserSecurityStamp)
+            claims.Add(new(signIn.Options.ClaimsIdentity.SecurityStampClaimType, await signIn.UserManager.GetSecurityStampAsync(user)));
+        if (setup)
+            claims.Add(new(SetupClaim, "1"));
+        return new(new ClaimsIdentity(claims, IdentityConstants.TwoFactorUserIdScheme));
+    }
 
     /// <summary>El id de la persona si el principal es el paso intermedio de configurarla.</summary>
     public static Guid? SetupUserId(ClaimsPrincipal? principal) =>

@@ -278,7 +278,7 @@ public static class AuthTwoFactorEndpoints
     /// <summary>
     /// Quién configura la verificación: la persona con sesión o, si no hay
     /// sesión, quien está en el paso intermedio "para configurar" del login
-    /// (contraseña ya validada; ver <see cref="PanelTwoFactor.PendingSetupPrincipal"/>).
+    /// (contraseña ya validada; ver <see cref="PanelTwoFactor.PendingSetupPrincipalAsync"/>).
     /// El paso intermedio del código (el de quien ya la tiene) no sirve acá.
     /// </summary>
     private static async Task<(AppUser? User, bool Pending)> ResolveAsync(HttpContext http, UserManager<AppUser> userManager)

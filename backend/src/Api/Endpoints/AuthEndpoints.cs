@@ -146,7 +146,7 @@ public static class AuthEndpoints
             // la sesión la abre /login/2fa con el código (AuthTwoFactorEndpoints).
             if (user.TwoFactorEnabled)
             {
-                await http.SignInAsync(IdentityConstants.TwoFactorUserIdScheme, PanelTwoFactor.PendingPrincipal(user));
+                await http.SignInAsync(IdentityConstants.TwoFactorUserIdScheme, await PanelTwoFactor.PendingPrincipalAsync(signInManager, user));
                 return Results.Ok(new { twoFactorRequired = true });
             }
 
@@ -156,7 +156,7 @@ public static class AuthEndpoints
             // un código, /auth/2fa/enable abre la sesión (AuthTwoFactorEndpoints).
             if (await requirement.AppliesToAsync(user))
             {
-                await http.SignInAsync(IdentityConstants.TwoFactorUserIdScheme, PanelTwoFactor.PendingSetupPrincipal(user),
+                await http.SignInAsync(IdentityConstants.TwoFactorUserIdScheme, await PanelTwoFactor.PendingSetupPrincipalAsync(signInManager, user),
                     new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.Add(PanelTwoFactor.SetupStepLifetime) });
                 return Results.Ok(new { twoFactorSetupRequired = true });
             }
