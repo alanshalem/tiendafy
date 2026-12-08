@@ -103,10 +103,10 @@ public sealed class BuyerPiiEncryptionTests(ApiFactory factory)
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var orders = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
-            await orders.Database.ExecuteSqlInterpolatedAsync(
+            await orders.Database.ExecuteSqlAsync(
                 $"UPDATE orders SET buyer_phone = '1144443333', doc_number = '27999888', shipping_address = 'Calle Vieja 123' WHERE id = {orderId}");
             var checkout = scope.ServiceProvider.GetRequiredService<CheckoutDbContext>();
-            await checkout.Database.ExecuteSqlInterpolatedAsync(
+            await checkout.Database.ExecuteSqlAsync(
                 $"UPDATE checkout_sessions SET phone = '1144443333', doc_number = '27999888', shipping_address = NULL WHERE id = {sessionId}");
         }
 

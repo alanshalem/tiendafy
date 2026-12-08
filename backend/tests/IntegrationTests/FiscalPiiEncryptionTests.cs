@@ -82,9 +82,9 @@ public sealed class FiscalPiiEncryptionTests(ApiFactory factory)
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<FiscalDbContext>();
-            await db.Database.ExecuteSqlInterpolatedAsync(
+            await db.Database.ExecuteSqlAsync(
                 $"UPDATE fiscal_documents SET doc_nro = '27999888', request_payload = '<DocNro>27999888</DocNro>', response_payload = NULL WHERE id = {documentId}");
-            await db.Database.ExecuteSqlInterpolatedAsync(
+            await db.Database.ExecuteSqlAsync(
                 $"UPDATE fiscal_emission_jobs SET buyer_doc = '27999888' WHERE id = {jobId}");
         }
 

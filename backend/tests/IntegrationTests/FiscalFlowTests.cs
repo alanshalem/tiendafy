@@ -364,7 +364,7 @@ public sealed class FiscalFlowTests
         doc.MarkAuthorized($"7500000000{number:D4}", createdAtUtc.AddDays(10), null, null, null);
         db.Documents.Add(doc);
         await db.SaveChangesAsync();
-        await db.Database.ExecuteSqlInterpolatedAsync(
+        await db.Database.ExecuteSqlAsync(
             $"UPDATE fiscal_documents SET created_at_utc = {createdAtUtc} WHERE id = {doc.Id}");
     }
 

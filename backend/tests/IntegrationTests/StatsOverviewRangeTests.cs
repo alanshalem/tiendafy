@@ -99,7 +99,7 @@ public sealed class StatsOverviewRangeTests(ApiFactory factory)
     private static DateTime NoonOf(DateOnly day) => ArgentinaTime.ToUtc(day.ToDateTime(new TimeOnly(12, 0)));
 
     private static async Task MoveAsync(OrdersDbContext orders, Guid orderId, DateTime at) =>
-        await orders.Database.ExecuteSqlInterpolatedAsync(
+        await orders.Database.ExecuteSqlAsync(
             $"UPDATE orders SET paid_at_utc = {at}, created_at_utc = {at} WHERE id = {orderId}");
 
     private static async Task AddCustomerAsync(CustomersDbContext db, Guid tenantId, DateTime createdAt)

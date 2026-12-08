@@ -52,8 +52,8 @@ updates:
         update-types: [minor, patch]
     open-pull-requests-limit: 5
     ignore:
-      # Microsoft.AspNetCore.OpenApi 10 exige Microsoft.OpenApi < 3.0: el 3.x
-      # llega con .NET 11.
+      # Microsoft.AspNetCore.OpenApi 11 exige Microsoft.OpenApi >= 3.11 y < 4.0:
+      # el próximo major llega con el .NET siguiente, junto con el resto.
       - dependency-name: Microsoft.OpenApi
         update-types: [version-update:semver-major]
 

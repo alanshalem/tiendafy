@@ -690,7 +690,7 @@ public static partial class ProductEndpoints
 
             // Los valores cargados en los productos se van con el campo: dejarlos
             // huerfanos seria guardar datos que despues nadie puede leer.
-            await db.Database.ExecuteSqlInterpolatedAsync(
+            await db.Database.ExecuteSqlAsync(
                 $"DELETE FROM product_specs WHERE definition_id = {id}", ct);
             db.SpecDefinitions.Remove(definition);
             await db.SaveChangesAsync(ct);

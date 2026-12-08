@@ -50,7 +50,7 @@ public sealed class FiscalWorkerTests(ApiFactory factory)
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<FiscalDbContext>();
-        await db.Database.ExecuteSqlInterpolatedAsync(
+        await db.Database.ExecuteSqlAsync(
             $"UPDATE fiscal_emission_jobs SET attempts = {attempts}, next_attempt_utc = {DateTime.UtcNow.AddMinutes(-1)} WHERE id = {jobId}");
     }
 
@@ -59,7 +59,7 @@ public sealed class FiscalWorkerTests(ApiFactory factory)
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<FiscalDbContext>();
-        await db.Database.ExecuteSqlInterpolatedAsync(
+        await db.Database.ExecuteSqlAsync(
             $"UPDATE fiscal_emission_jobs SET status = 'Processing', updated_at_utc = {DateTime.UtcNow - since} WHERE id = {jobId}");
     }
 

@@ -256,7 +256,7 @@ public sealed class StatsQueriesCharacterizationTests(ApiFactory factory)
     {
         using var scope = factory.Services.CreateScope();
         var orders = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
-        await orders.Database.ExecuteSqlInterpolatedAsync(
+        await orders.Database.ExecuteSqlAsync(
             $"UPDATE orders SET paid_at_utc = {at}, created_at_utc = {at} WHERE id = {orderId}");
     }
 

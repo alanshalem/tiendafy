@@ -1,18 +1,18 @@
 # syntax=docker/dockerfile:1
-# Backend .NET 10 (API). Contexto de build: RAÍZ del repo.
+# Backend .NET 11 (API). Contexto de build: RAÍZ del repo.
 #   docker build -f backend/Dockerfile -t tiendafy-api .
 #
 # Optimizaciones:
 # - Cache mount de NuGet: cambiar código NO re-descarga paquetes (el store
 #   persiste entre builds de BuildKit sin engordar capas).
 # - Publish directo en un solo RUN (menos capas; el SDK no viaja al runtime).
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 COPY backend/ ./backend/
 RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
     dotnet publish backend/src/Api/Api.csproj -c Release -o /app /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 WORKDIR /app
 # QuestPDF/SkiaSharp (PDFs de facturas) necesita fontconfig + una fuente en
 # Linux. libgssapi-krb5-2: Npgsql la busca al conectar y, si falta, ensucia

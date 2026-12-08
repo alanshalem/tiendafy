@@ -51,7 +51,7 @@ public sealed class SearchRepository(CatalogDbContext context) : ISearchReposito
 
         // Un upsert: dos compradores buscando lo mismo a la vez no pueden
         // chocar contra la clave ni perder una cuenta.
-        await context.Database.ExecuteSqlInterpolatedAsync($"""
+        await context.Database.ExecuteSqlAsync($"""
             INSERT INTO search_queries (tenant_id, term, count, last_results, last_searched_at_utc)
             VALUES ({tenantId.Value}, {normalized}, 1, {Math.Max(0, results)}, {DateTime.UtcNow})
             ON CONFLICT (tenant_id, term) DO UPDATE SET

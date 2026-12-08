@@ -166,7 +166,7 @@ public sealed class CouponUsageTests(ApiFactory factory)
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
-            await db.Database.ExecuteSqlInterpolatedAsync(
+            await db.Database.ExecuteSqlAsync(
                 $"UPDATE orders SET payment_due_at_utc = {DateTime.UtcNow.AddMinutes(-1)} WHERE id = {orderId}");
         }
         await Workers.RunOnceAsync<OfflinePaymentExpiryWorker>(factory);

@@ -199,7 +199,7 @@ public sealed class QuoteToSaleTests
         using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<Orders.Infrastructure.Persistence.OrdersDbContext>();
-            await db.Database.ExecuteSqlInterpolatedAsync(
+            await db.Database.ExecuteSqlAsync(
                 $"UPDATE quotes SET valid_until_utc = {DateTime.UtcNow.AddDays(-1)} WHERE id = {quoteId}");
         }
         var expired = await merchant.SendAsync(HttpMethod.Post, $"/api/v1/quotes/{quoteId}/accept", new { paymentMethod = "cash" });

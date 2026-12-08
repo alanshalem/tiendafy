@@ -41,7 +41,7 @@ public sealed class CouponRedemptions(DiscountsDbContext db)
         // Postgres reevalúa el WHERE sobre la fila ya actualizada por quien
         // tenía el lock: la segunda compra sobre el último uso ve el contador
         // nuevo y no suma.
-        var taken = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var taken = await db.Database.ExecuteSqlAsync($"""
             UPDATE coupons SET used_count = used_count + 1
             WHERE id = {couponId} AND tenant_id = {tenantId}
               AND (max_uses IS NULL OR used_count < max_uses)
@@ -56,7 +56,7 @@ public sealed class CouponRedemptions(DiscountsDbContext db)
                 : CouponReservation.Exhausted;
         }
 
-        var recorded = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var recorded = await db.Database.ExecuteSqlAsync($"""
             INSERT INTO coupon_redemptions (id, tenant_id, coupon_id, checkout_session_id, created_at_utc)
             VALUES ({Guid.NewGuid()}, {tenantId}, {couponId}, {checkoutSessionId}, {DateTime.UtcNow})
             ON CONFLICT (tenant_id, checkout_session_id) DO NOTHING
@@ -78,7 +78,7 @@ public sealed class CouponRedemptions(DiscountsDbContext db)
     /// veces, o devolver el de una venta vieja que nunca lo tomó, no resta.
     /// </summary>
     public Task<int> ReleaseAsync(Guid tenantId, Guid checkoutSessionId, CancellationToken ct) =>
-        db.Database.ExecuteSqlInterpolatedAsync($"""
+        db.Database.ExecuteSqlAsync($"""
             WITH released AS (
                 DELETE FROM coupon_redemptions
                 WHERE tenant_id = {tenantId} AND checkout_session_id = {checkoutSessionId}
@@ -98,7 +98,7 @@ public sealed class CouponRedemptions(DiscountsDbContext db)
     public Task<int> CountPaidAsync(Guid tenantId, string couponCode, Guid checkoutSessionId, CancellationToken ct)
     {
         var code = couponCode.Trim().ToUpperInvariant();
-        return db.Database.ExecuteSqlInterpolatedAsync($"""
+        return db.Database.ExecuteSqlAsync($"""
             WITH counted AS (
                 INSERT INTO coupon_redemptions (id, tenant_id, coupon_id, checkout_session_id, created_at_utc)
                 SELECT {Guid.NewGuid()}, c.tenant_id, c.id, {checkoutSessionId}, {DateTime.UtcNow}

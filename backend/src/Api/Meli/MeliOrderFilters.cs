@@ -33,7 +33,7 @@ public static class MeliOrderFilters
             // porque EF no traduce ILIKE sobre una columna jsonb. El filtro de
             // tienda del contexto se sigue aplicando encima.
             var term = $"%{text}%";
-            query = db.Orders.FromSqlInterpolated($"""
+            query = db.Orders.FromSql($"""
                 SELECT * FROM meli_orders
                 WHERE buyer_nickname ILIKE {term}
                    OR items_json::text ILIKE {term}

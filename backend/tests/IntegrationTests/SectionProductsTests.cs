@@ -263,7 +263,7 @@ public sealed class SectionProductsTests
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<Orders.Infrastructure.Persistence.OrdersDbContext>();
-        await db.Database.ExecuteSqlInterpolatedAsync(
+        await db.Database.ExecuteSqlAsync(
             $"UPDATE orders SET paid_at_utc = {DateTime.UtcNow.AddDays(-days)}, created_at_utc = {DateTime.UtcNow.AddDays(-days)} WHERE id = {orderId}");
     }
 }
