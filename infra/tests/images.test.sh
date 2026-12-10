@@ -51,4 +51,20 @@ done
 grep -q '^USER node' <<<"$storefront" \
   && ok 'storefront: sigue corriendo como node' || fail 'storefront: la etapa final no termina en USER node'
 
+# .NET 11.0.1: el runtime 11.0.0 trae 3 CVE HIGH (CVE-2026-133298, CVE-2026-136572 y
+# CVE-2026-128145). La imagen del build y la del runtime van fijadas al parche, no al
+# tag flotante 11.0 (una caché vieja del builder lo seguiría resolviendo a 11.0.0).
+backend_dockerfile="$repo/backend/Dockerfile"
+grep -qE '^FROM mcr\.microsoft\.com/dotnet/sdk:11\.0\.101 AS build$' "$backend_dockerfile" \
+  && ok 'api: el SDK del build está fijado a 11.0.101' || fail 'api: el SDK del build no está en 11.0.101'
+grep -qE '^FROM mcr\.microsoft\.com/dotnet/aspnet:11\.0\.1$' "$backend_dockerfile" \
+  && ok 'api: el runtime está fijado a aspnet 11.0.1' || fail 'api: el runtime no está en aspnet 11.0.1'
+grep -q '"version": "11.0.1"' "$repo/backend/dotnet-tools.json" \
+  && ok 'dotnet-ef está en 11.0.1' || fail 'dotnet-ef no está en 11.0.1'
+# Ningún paquete Microsoft.* del parche queda en 11.0.0 si NuGet ya publicó el 11.0.1.
+# Npgsql y EFCore.NamingConventions no tienen 11.0.1 y siguen en 11.0.0 a propósito.
+stale="$(grep -rhoE 'Include="Microsoft\.[^"]+" Version="11\.0\.0"' "$repo/backend" --include='*.csproj' | sort -u)"
+[ -z "$stale" ] \
+  && ok 'paquetes Microsoft.* sin 11.0.0 atrasado' || fail "paquetes Microsoft.* todavía en 11.0.0: $(tr '\n' ' ' <<<"$stale")"
+
 [ "$fails" -eq 0 ] && echo 'imágenes: todo bien' || { echo "imágenes: $fails falla(s)"; exit 1; }
