@@ -15,8 +15,8 @@
   },
   "devDependencies": {
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.3",
-    "prettier": "^3.10.2"
+    "lint-staged": "^17.7.1",
+    "prettier": "^3.10.3"
   },
   "lint-staged": {
     "*.{ts,tsx,css,json,yml,yaml}": "prettier --write",
